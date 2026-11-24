@@ -62,7 +62,9 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
                     value: f["value"] as? String ?? "",
                     kind: f["kind"] as? String ?? "text",
                     capitalize: f["capitalize"] as? String ?? "sentences",
-                    required: f["required"] as? Bool ?? false)
+                    required: f["required"] as? Bool ?? false,
+                    half: f["half"] as? Bool ?? false,
+                    options: f["options"] as? [String] ?? [])
             })
         DispatchQueue.main.async {
             guard let presenter = self.bridge?.viewController else { call.reject("no view"); return }
@@ -747,7 +749,7 @@ final class DocumentScan: NSObject, VNDocumentCameraViewControllerDelegate {
 /// small uppercase labels over rounded input boxes, as in the web forms.
 /// Light or dark follows the app's own theme setting.
 final class NativeForm: UIViewController, UITextFieldDelegate {
-    struct Field { let key, label, placeholder, value, kind, capitalize: String; let required: Bool }
+    struct Field { let key, label, placeholder, value, kind, capitalize: String; let required, half: Bool; let options: [String] }
     struct Spec { let title, subtitle, icon, saveLabel, note: String; let dark: Bool; let fields: [Field] }
 
     private let spec: Spec
@@ -755,6 +757,7 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
     private var finished = false
     private var textFields: [String: UITextField] = [:]
     private var datePickers: [String: UIDatePicker] = [:]
+    private var selectValues: [String: String] = [:]
     private let scroll = UIScrollView()
     private var addButton: UIButton!
 
@@ -854,12 +857,11 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
         card.layer.shadowOpacity = spec.dark ? 0 : 0.06
         card.layer.shadowRadius = 6
         card.layer.shadowOffset = CGSize(width: 0, height: 2)
-        // two short fields side by side, longer ones on their own line
+        // fields marked half go two to a line; the rest take a line each
         var pair: [UIView] = []
         for field in spec.fields {
             let view = fieldView(field)
-            let short = field.kind == "text" && field.capitalize == "characters"
-            if short {
+            if field.half {
                 pair.append(view)
                 if pair.count == 2 { card.addArrangedSubview(row(pair)); pair = [] }
             } else {
@@ -891,7 +893,7 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
         badge.backgroundColor = chrome
         badge.layer.cornerRadius = 12
         badge.translatesAutoresizingMaskIntoConstraints = false
-        let symbol = UIImageView(image: UIImage(systemName: spec.icon.isEmpty ? "text.book.closed" : spec.icon))
+        let symbol = UIImageView(image: UIImage(systemName: spec.icon.isEmpty ? "text.book.closed" : spec.icon) ?? UIImage(systemName: "doc.text"))
         symbol.tintColor = chromeActive
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
         symbol.translatesAutoresizingMaskIntoConstraints = false
@@ -939,7 +941,39 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
         box.translatesAutoresizingMaskIntoConstraints = false
         box.heightAnchor.constraint(equalToConstant: 46).isActive = true
         let control: UIView
-        if field.kind == "date" {
+        if field.kind == "select" {
+            selectValues[field.key] = field.value
+            var config = UIButton.Configuration.plain()
+            config.baseForegroundColor = c.text
+            config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
+            config.imagePlacement = .trailing
+            config.imagePadding = 8
+            config.image = UIImage(systemName: "chevron.up.chevron.down", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+            let button = UIButton(configuration: config)
+            button.tintColor = c.muted
+            button.contentHorizontalAlignment = .leading
+            let setTitle: (String) -> Void = { [weak button, c] value in
+                guard let button = button else { return }
+                var cfg = button.configuration
+                cfg?.attributedTitle = AttributedString(value.isEmpty ? (field.placeholder.isEmpty ? "Select" : field.placeholder) : value,
+                    attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 17), .foregroundColor: value.isEmpty ? c.muted : c.text]))
+                button.configuration = cfg
+            }
+            // the menu ticks the current choice; the button shows it (or the placeholder)
+            func menu(_ current: String) -> UIMenu {
+                UIMenu(children: ([""] + field.options).map { option in
+                    UIAction(title: option.isEmpty ? "No type" : option, state: option == current ? .on : .off) { [weak self, weak button] _ in
+                        self?.selectValues[field.key] = option
+                        setTitle(option)
+                        button?.menu = menu(option)
+                    }
+                })
+            }
+            button.menu = menu(field.value)
+            button.showsMenuAsPrimaryAction = true
+            setTitle(field.value)
+            control = button
+        } else if field.kind == "date" {
             let picker = UIDatePicker()
             picker.datePickerMode = .date
             picker.preferredDatePickerStyle = .compact
@@ -972,7 +1006,7 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
             control.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -8),
             control.centerYAnchor.constraint(equalTo: box.centerYAnchor)
         ])
-        if field.kind != "date" { control.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8).isActive = true }
+        if field.kind != "date" { control.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: field.kind == "select" ? -12 : -8).isActive = true }
         let stack = UIStackView(arrangedSubviews: [label, box])
         stack.axis = .vertical
         stack.spacing = 6
@@ -1012,6 +1046,8 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
         for field in spec.fields {
             if field.kind == "date", let picker = datePickers[field.key] {
                 values[field.key] = NativeForm.dateFormat.string(from: picker.date).uppercased()
+            } else if field.kind == "select" {
+                values[field.key] = selectValues[field.key] ?? field.value
             } else {
                 values[field.key] = (textFields[field.key]?.text ?? field.value).trimmingCharacters(in: .whitespaces)
             }

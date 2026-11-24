@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.38.2';
+const APP_VERSION = '1.39.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3598,8 +3598,8 @@ function openNewMissionSheet() {
       saveLabel: 'Add',
       note: 'Only the mission number is required. The rest can be added later.',
       fields: [
-        { key: 'number', label: 'Mission No.', placeholder: '27-T-3852', capitalize: 'characters', required: true },
-        { key: 'symbol', label: 'Mission Symbol', placeholder: 'A31', capitalize: 'characters' },
+        { key: 'number', label: 'Mission No.', placeholder: '27-T-3852', capitalize: 'characters', required: true, half: true },
+        { key: 'symbol', label: 'Mission Symbol', placeholder: 'A31', capitalize: 'characters', half: true },
         { key: 'name', label: 'Mission Name', placeholder: 'As in WMIRS', capitalize: 'words' },
         { key: 'date', label: 'Mission Date', kind: 'date', value: todayMissionDate() }
       ]
@@ -3701,31 +3701,76 @@ function selectInput(path, value, options, label) {
 
 /* Adding a sortie: what WMIRS shows on its Air Sortie Add/Edit page. Crew,
    frequencies and the search area carry over from the mission's last sortie. */
-function openAddSortieSheet() {
+/* The sortie form, to add a sortie or to duplicate one. A new sortie starts
+   from the last one of the mission (crew, frequencies, search area); a
+   duplicate copies the whole brief of the one it is made from. The iPad app
+   shows it as a native form sheet; a browser as the web sheet. */
+let sortieFormSource = null;   // the sortie being duplicated, while the web sheet is open
+
+function openAddSortieSheet(source) {
   const mission = activeMission();
   if (!mission) { openNewMissionSheet(); return; }
   const sorties = missionSorties(mission.id);
-  const prev = sorties[sorties.length - 1];
+  const prev = source || sorties[sorties.length - 1];
+  const dup = !!source;
+  const values = {
+    number: nextSortieNumber(sorties),
+    type: prev ? prev.sortieType : '',
+    tail: prev ? prev.aircraft : '',
+    callsign: prev ? prev.callsign : '',
+    // the next sortie leaves from where the last one landed; a duplicate flies the same legs
+    dep: prev ? (dup ? prev.depAirport : prev.destAirport) : '',
+    dest: prev ? prev.destAirport : ''
+  };
+  const fromName = prev ? sortieLabel(prev, sorties.indexOf(prev)) : '';
+  const note = dup
+    ? 'The brief, crew, aircraft, frequencies, nav aids and search area are copied from ' + fromName + '. Checkpoints, times, observations, notes and the debrief start empty.'
+    : 'As in WMIRS. ' + (prev ? 'Crew, frequencies, nav aids and the search area are copied from ' + fromName + '.' : 'Crew, frequencies and the search area are set up on Brief.');
+  const title = dup ? 'Duplicate sortie' : 'Add sortie';
+  const sub = missionTitle(mission) + (mission.symbol ? ' / ' + mission.symbol : '');
+  if (NATIVE) {
+    const theme = state.settings.theme || 'auto';
+    Native.MissionLog.nativeForm({
+      title, subtitle: sub,
+      icon: 'list.bullet.clipboard',   // the Brief tab's clipboard
+      dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
+      saveLabel: dup ? 'Duplicate' : 'Add',
+      note,
+      fields: [
+        { key: 'number', label: 'Sortie No.', placeholder: 'A0001', value: values.number, capitalize: 'characters', required: true, half: true },
+        { key: 'type', label: 'Sortie Type', kind: 'select', options: SORTIE_TYPES, value: values.type, placeholder: 'Select', half: true },
+        { key: 'tail', label: 'Tail No.', placeholder: 'N123CP', value: values.tail, capitalize: 'characters', half: true },
+        { key: 'callsign', label: 'Call Sign', placeholder: 'CAP1234', value: values.callsign, capitalize: 'characters', half: true },
+        { key: 'dep', label: 'Dep. Airport', placeholder: 'KBED', value: values.dep, capitalize: 'characters', half: true },
+        { key: 'dest', label: 'Dest. Airport', placeholder: 'KBED', value: values.dest, capitalize: 'characters', half: true }
+      ]
+    }).then(result => {
+      if (result && result.values) createSortie(mission, result.values, source || null);
+    }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
+    return;
+  }
+  sortieFormSource = source || null;
   const input = (id, value, placeholder) =>
     `<input class="input" id="ns-${id}" autocapitalize="characters" placeholder="${esc(placeholder)}" value="${esc(value || '')}">`;
   openSheet({
-    title: 'Add sortie',
-    sub: missionTitle(mission) + (mission.symbol ? ' / ' + mission.symbol : ''),
+    title,
+    sub,
     body: `<div class="form-grid">
-      <label class="field"><span>Sortie No.</span>${input('number', nextSortieNumber(sorties), 'A0001')}</label>
+      <label class="field"><span>Sortie No.</span>${input('number', values.number, 'A0001')}</label>
       <label class="field"><span>Sortie Type</span>
         <select class="input" id="ns-type">
           <option value="">-- Select --</option>
-          ${SORTIE_TYPES.map(t => `<option ${prev && prev.sortieType === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
+          ${SORTIE_TYPES.map(t => `<option ${values.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
         </select></label>
-      <label class="field"><span>Tail No.</span>${input('tail', prev && prev.aircraft, 'N123CP')}</label>
-      <label class="field"><span>Call Sign</span>${input('callsign', prev && prev.callsign, 'CAP1234')}</label>
-      <label class="field"><span>Dep. Airport</span>${input('dep', prev && prev.destAirport, 'KBED')}</label>
-      <label class="field"><span>Dest. Airport</span>${input('dest', prev && prev.destAirport, 'KBED')}</label>
+      <label class="field"><span>Tail No.</span>${input('tail', values.tail, 'N123CP')}</label>
+      <label class="field"><span>Call Sign</span>${input('callsign', values.callsign, 'CAP1234')}</label>
+      <label class="field"><span>Dep. Airport</span>${input('dep', values.dep, 'KBED')}</label>
+      <label class="field"><span>Dest. Airport</span>${input('dest', values.dest, 'KBED')}</label>
     </div>
-    <p class="sheet-note">As in WMIRS. ${prev ? 'Crew, frequencies, nav aids and the search area are copied from ' + esc(sortieLabel(prev, sorties.length - 1)) + '.' : 'Crew, frequencies and the search area are set up on Brief.'}</p>`,
+    <p class="sheet-note">${esc(note)}</p>`,
     footer: `<button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn primary" data-act="ns-save">Add sortie</button>`
+      <button type="button" class="btn primary" data-act="ns-save">${dup ? 'Duplicate sortie' : 'Add sortie'}</button>`,
+    onClose: () => { sortieFormSource = null; }
   });
   const number = $('#ns-number');
   if (number && !number.value) setTimeout(() => number.focus(), 60);
@@ -3735,42 +3780,78 @@ function saveAddSortie() {
   const mission = activeMission();
   if (!mission) return;
   const read = id => String(($('#ns-' + id) || {}).value || '').trim();
+  const source = sortieFormSource;
+  sortieFormSource = null;
+  createSortie(mission, { number: read('number'), type: read('type'), tail: read('tail'), callsign: read('callsign'), dep: read('dep'), dest: read('dest') }, source);
+}
+
+// A new sortie: from the mission's last one, or a duplicate of `source`.
+function createSortie(mission, values, source) {
   const sorties = missionSorties(mission.id);
   const prev = sorties[sorties.length - 1];
-  const log = blankLog(mission.id);
-  if (prev) {
-    // the next sortie of this mission: same crew, frequencies and search area;
-    // times, Hobbs, entries, observations and results start empty
-    ['sectional', 'grid', 'altitude', 'airspeed'].forEach(key => { log[key] = prev[key]; });
-    log.crew = deepClone(prev.crew).map(m => Object.assign(m, { id: uid() }));
-    log.radio = deepClone(prev.radio);
-    log.navAids = deepClone(prev.navAids);
-    log.entry = deepClone(prev.entry);
-    log.exit = deepClone(prev.exit);
-    ['reporter', 'reporterCapid', 'areaName'].forEach(key => { log.sar[key] = prev.sar[key]; });
-    log.sar.corners = deepClone(prev.sar.corners);
-    log.fpl = prev.fpl ? deepClone(prev.fpl) : null;
-    log.signoff.name = prev.signoff.name;
-    log.signoff.capid = prev.signoff.capid;
-    log.crewContact = prev.crewContact;
-    ['basePhone', 'radioChecks', 'separation', 'alternates', 'mtrs', 'hazards', 'areaOfOps'].forEach(key => { log.brief[key] = prev.brief[key]; });
+  let log;
+  if (source) {
+    // the whole brief of the sortie it duplicates; everything flown starts empty
+    log = normalizeLog(deepClone(source));
+    const fresh = blankLog(mission.id);
+    ['id', 'createdAt', 'updatedAt', 'closed', 'closedAt', 'entries', 'times', 'ops', 'notes', 'sketches',
+      'observations', 'debrief', 'track'].forEach(key => { log[key] = fresh[key]; });
+    log.missionId = mission.id;
+    log.crew = log.crew.map(m => Object.assign(m, { id: uid() }));
+    log.signoff = Object.assign(fresh.signoff, { name: source.signoff.name, capid: source.signoff.capid });
+    log.sar.actual = blankSar().actual;
+    ['tracking', 'effectiveness', 'effectivenessScore', 'visibility', 'visibilityScore', 'comments'].forEach(key => { log.sar[key] = ''; });
+  } else {
+    log = blankLog(mission.id);
+    if (prev) {
+      // the next sortie of this mission: same crew, frequencies and search area;
+      // times, Hobbs, entries, observations and results start empty
+      ['sectional', 'grid', 'altitude', 'airspeed'].forEach(key => { log[key] = prev[key]; });
+      log.crew = deepClone(prev.crew).map(m => Object.assign(m, { id: uid() }));
+      log.radio = deepClone(prev.radio);
+      log.navAids = deepClone(prev.navAids);
+      log.entry = deepClone(prev.entry);
+      log.exit = deepClone(prev.exit);
+      ['reporter', 'reporterCapid', 'areaName'].forEach(key => { log.sar[key] = prev.sar[key]; });
+      log.sar.corners = deepClone(prev.sar.corners);
+      log.fpl = prev.fpl ? deepClone(prev.fpl) : null;
+      log.signoff.name = prev.signoff.name;
+      log.signoff.capid = prev.signoff.capid;
+      log.crewContact = prev.crewContact;
+      ['basePhone', 'radioChecks', 'separation', 'alternates', 'mtrs', 'hazards', 'areaOfOps'].forEach(key => { log.brief[key] = prev.brief[key]; });
+    }
   }
-  log.sortie = read('number').toUpperCase();
-  log.sortieType = read('type');
-  log.aircraft = read('tail').toUpperCase();
-  log.callsign = read('callsign').toUpperCase();
-  log.depAirport = read('dep').toUpperCase();
-  log.destAirport = read('dest').toUpperCase();
+  const up = key => String(values[key] || '').trim().toUpperCase();
+  log.sortie = up('number');
+  log.sortieType = SORTIE_TYPES.includes(String(values.type || '').trim()) ? String(values.type).trim() : '';
+  log.aircraft = up('tail');
+  log.callsign = up('callsign');
+  log.depAirport = up('dep');
+  log.destAirport = up('dest');
   // the same aircraft keeps its type, speed, equipment and the rest
-  if (prev && (!log.aircraft || log.aircraft === prev.aircraft)) log.aircraftInfo = deepClone(prev.aircraftInfo);
+  if (!source && prev && (!log.aircraft || log.aircraft === prev.aircraft)) log.aircraftInfo = deepClone(prev.aircraftInfo);
+  if (source && log.aircraft !== source.aircraft) log.aircraftInfo = blankLog(mission.id).aircraftInfo;
   state.logs.push(log);
   state.activeId = log.id;
   closeSheet();
-  activeTab = 'plan';   // check the copied crew, frequencies and search area
+  activeTab = 'plan';   // check the copied brief
   save();
   render();
   window.scrollTo(0, 0);
-  toast(sortieLabel(log, sorties.length) + ' added' + (prev ? ' · crew and search area copied' : ' · set up its crew and search area'));
+  const label = sortieLabel(log, sorties.length);
+  toast(source
+    ? label + ' added · brief, crew and search area copied from ' + sortieLabel(source, sorties.indexOf(source))
+    : label + ' added' + (prev ? ' · crew and search area copied' : ' · set up its crew and search area'));
+}
+
+// Duplicate the open sortie (its brief, not what was flown).
+function duplicateSortie() {
+  const log = activeSortie();
+  if (!log) return;
+  const mission = missionOf(log);
+  if (mission.closed) { closeSheet(); toast('Mission closed · reopen it to add a sortie'); return; }
+  closeSheet();
+  openAddSortieSheet(log);
 }
 
 function opsCardHTML(log) {
@@ -3857,6 +3938,7 @@ function planView(log) {
         ${field('Reporting CAPID', textInput('sar.reporterCapid', sar.reporterCapid, { className: 'mono', inputmode: 'numeric' }))}
       </div>
       <div class="btn-row" style="margin-top:14px">
+        <button type="button" class="btn small" data-act="dup-sortie">Duplicate sortie</button>
         <button type="button" class="btn small danger" data-act="del-log">Delete sortie</button>
       </div>
     </section>
@@ -7124,6 +7206,7 @@ function sortieSheet() {
     sub: missionTitle(missionOf(log)) + ' · ' + sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
     body: `<div class="log-list" data-keep-tab>${sorties.map(sortieCardRowHTML).join('')}</div>`,
     footer: `<button type="button" class="btn" data-close>Cancel</button>
+      <button type="button" class="btn" data-act="dup-sortie">Duplicate ${esc(sortieLabel(log, sorties.indexOf(log)))}</button>
       <button type="button" class="btn primary" data-act="add-sortie">+ Add sortie</button>`
   });
 }
@@ -8575,6 +8658,7 @@ const actions = {
   'nm-save': () => saveNewMission(),
   'nm-today': () => { const d = $('#nm-date'); if (d) d.value = todayMissionDate(); },
   'ns-save': () => saveAddSortie(),
+  'dup-sortie': () => duplicateSortie(),
   'goto-ops': () => {
     if (activeTab !== 'fly') switchTab('fly');
     setFlyLog(true, 'full');
