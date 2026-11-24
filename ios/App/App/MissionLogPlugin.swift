@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import Capacitor
 import CoreLocation
 import PencilKit
@@ -38,7 +39,12 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "dictateStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanText", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "nativeForm", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "nativeForm", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "missionsShow", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "missionsFrame", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "missionsVisible", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "missionsHide", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "missionsToast", returnType: CAPPluginReturnPromise)
     ]
 
     /// A native form sheet: text fields and dates, with Cancel and a save
@@ -80,6 +86,48 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
 
     /// Opens Mission Log's page in the Settings app (microphone, speech
     /// recognition, camera, location). Apple lets an app open only its own page.
+    // MARK: Missions
+
+    /// The Missions tab, drawn natively over its place in the web view. The page
+    /// sends the list as JSON each time it changes; taps come back as
+    /// "missionsAction" events ({act, id}) for the page to carry out.
+    @objc func missionsShow(_ call: CAPPluginCall) {
+        let frame = rect(call)
+        guard let json = call.getString("data")?.data(using: .utf8),
+              let data = try? JSONDecoder().decode(MissionsData.self, from: json) else { call.reject("bad missions data"); return }
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.webView else { call.reject("no web view"); return }
+            MissionsPanel.shared.plugin = self
+            MissionsPanel.shared.show(in: host, parent: self.bridge?.viewController, frame: frame, data: data)
+            call.resolve()
+        }
+    }
+
+    @objc func missionsFrame(_ call: CAPPluginCall) {
+        let frame = rect(call)
+        DispatchQueue.main.async { MissionsPanel.shared.setFrame(frame); call.resolve() }
+    }
+
+    /// Steps aside while a web sheet is open over the page.
+    @objc func missionsVisible(_ call: CAPPluginCall) {
+        let visible = call.getBool("visible") ?? true
+        DispatchQueue.main.async { MissionsPanel.shared.setVisible(visible); call.resolve() }
+    }
+
+    @objc func missionsHide(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { MissionsPanel.shared.hide(); call.resolve() }
+    }
+
+    /// The page's toasts sit under the native list, so it shows them itself.
+    @objc func missionsToast(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? ""
+        DispatchQueue.main.async { MissionsPanel.shared.model.flash(text); call.resolve() }
+    }
+
+    func missionsAction(_ act: String, id: String) {
+        notifyListeners("missionsAction", data: ["act": act, "id": id])
+    }
+
     @objc func openSettings(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let url = URL(string: UIApplication.openSettingsURLString) else { call.reject("no settings"); return }
@@ -1078,6 +1126,313 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if !finished { finished = true; done(nil) }
+    }
+}
+
+// MARK: - Missions list
+
+struct MissionsData: Decodable {
+    struct Sortie: Decodable, Identifiable, Hashable {
+        let id, label, meta, status: String
+        let current: Bool
+    }
+    struct Mission: Decodable, Identifiable, Hashable {
+        let id, number, detail: String
+        let closed, current: Bool
+        let sorties: [Sortie]
+    }
+    struct Stat: Decodable, Hashable { let label, value: String }
+    let dark: Bool
+    let missions: [Mission]
+    let totals: [Stat]
+}
+
+final class MissionsModel: ObservableObject {
+    @Published var data = MissionsData(dark: false, missions: [], totals: [])
+    @Published var expanded: Set<String> = []
+    @Published var toast: String?
+    var send: (String, String) -> Void = { _, _ in }
+    private var lastCurrent: String?
+    private var toastWork: DispatchWorkItem?
+
+    func apply(_ new: MissionsData) {
+        // the current mission opens when it becomes current; the rest stay as the user left them
+        let current = new.missions.first(where: { $0.current })?.id
+        if let current = current, current != lastCurrent { expanded.insert(current) }
+        lastCurrent = current
+        data = new
+    }
+
+    func flash(_ text: String) {
+        toastWork?.cancel()
+        withAnimation(.spring(response: 0.3)) { toast = text }
+        let work = DispatchWorkItem { [weak self] in withAnimation(.easeOut(duration: 0.25)) { self?.toast = nil } }
+        toastWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6, execute: work)
+    }
+}
+
+/// The app's colours, as in the web theme and the native forms.
+private struct MissionsPalette {
+    let bg, card, text, muted, blue, blueSoft, green, greenSoft: Color
+    static func of(_ dark: Bool) -> MissionsPalette {
+        func hex(_ v: UInt32, _ a: Double = 1) -> Color {
+            Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255, opacity: a)
+        }
+        return dark
+            ? MissionsPalette(bg: hex(0x0c1218), card: hex(0x18212b), text: hex(0xe8eef4), muted: hex(0x93a3b3),
+                              blue: hex(0x58adf6), blueSoft: hex(0x58adf6, 0.16), green: hex(0x5fd08a), greenSoft: hex(0x5fd08a, 0.16))
+            : MissionsPalette(bg: hex(0xdde2e8), card: .white, text: hex(0x17212b), muted: hex(0x5b6977),
+                              blue: hex(0x1270c0), blueSoft: hex(0x1270c0, 0.12), green: hex(0x1d8a4c), greenSoft: hex(0x1d8a4c, 0.12))
+    }
+}
+
+struct MissionsScreen: View {
+    @ObservedObject var model: MissionsModel
+    @State private var query = ""
+    @State private var deleting: MissionsData.Sortie?
+
+    private var c: MissionsPalette { .of(model.data.dark) }
+
+    private func matches(_ m: MissionsData.Mission) -> Bool {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        if q.isEmpty { return true }
+        return m.number.localizedCaseInsensitiveContains(q) || m.detail.localizedCaseInsensitiveContains(q)
+            || m.sorties.contains { $0.label.localizedCaseInsensitiveContains(q) || $0.meta.localizedCaseInsensitiveContains(q) }
+    }
+    private var open: [MissionsData.Mission] { model.data.missions.filter { !$0.closed && matches($0) } }
+    private var closed: [MissionsData.Mission] { model.data.missions.filter { $0.closed && matches($0) } }
+    private var current: MissionsData.Mission? { model.data.missions.first { $0.current } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.data.missions.isEmpty {
+                    Section {
+                        VStack(spacing: 8) {
+                            Image(systemName: "text.book.closed").font(.system(size: 34)).foregroundStyle(c.blue)
+                            Text("No missions yet").font(.headline)
+                            Text("Add each mission from WMIRS, then its air sorties.").font(.subheadline).foregroundStyle(c.muted)
+                            Button { model.send("addMission", "") } label: { Label("Add mission", systemImage: "plus") }
+                                .buttonStyle(.borderedProminent).padding(.top, 6)
+                        }
+                        .frame(maxWidth: .infinity).padding(.vertical, 24)
+                    }
+                    .listRowBackground(c.card)
+                }
+                if !open.isEmpty {
+                    Section { ForEach(open) { missionGroup($0) } } header: { header("Open", open.count) }
+                }
+                if !closed.isEmpty {
+                    Section { ForEach(closed) { missionGroup($0) } } header: { header("Closed", closed.count) }
+                }
+                if !query.isEmpty && open.isEmpty && closed.isEmpty && !model.data.missions.isEmpty {
+                    Section { Text("No mission or sortie matches “\(query)”.").foregroundStyle(c.muted) }
+                        .listRowBackground(c.card)
+                }
+                if !model.data.missions.isEmpty && query.isEmpty {
+                    Section {
+                        HStack(spacing: 0) {
+                            ForEach(model.data.totals, id: \.self) { stat in
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(stat.label.uppercased()).font(.caption2.weight(.bold)).tracking(0.6).foregroundStyle(c.muted)
+                                    Text(stat.value).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(c.text)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    } header: { Text("Totals") } footer: {
+                        Text("Missions and their air sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.")
+                    }
+                    .listRowBackground(c.card)
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(c.bg)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search missions and sorties")
+            .navigationTitle("Missions")
+            .toolbarBackground(c.bg, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button { model.send("addMission", "") } label: { Label("Add mission", systemImage: "text.book.closed") }
+                        if let m = current, !m.closed {
+                            Button { model.send("addSortie", m.id) } label: { Label("Add sortie to \(m.number)", systemImage: "list.bullet.clipboard") }
+                        }
+                    } label: { Label("Add", systemImage: "plus") }
+                }
+            }
+        }
+        .tint(c.blue)
+        .overlay(alignment: .bottom) {
+            if let text = model.toast {
+                Text(text)
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+                    .padding(.bottom, 18)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .confirmationDialog(deleting.map { "Delete \($0.label)?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Delete sortie", role: .destructive) { if let s = deleting { model.send("deleteSortie", s.id) }; deleting = nil }
+        } message: {
+            Text("Its checkpoints, times, observations, notes, sketches and debrief are deleted too. This cannot be undone.")
+        }
+    }
+
+    private func header(_ title: String, _ count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+            Text("\(count)").font(.caption.weight(.bold)).monospacedDigit()
+                .padding(.horizontal, 7).padding(.vertical, 1)
+                .background(Capsule().fill(c.blueSoft)).foregroundStyle(c.blue)
+        }
+    }
+
+    private func currentTag() -> some View {
+        Text("Current").font(.caption2.weight(.heavy)).tracking(0.3)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(Capsule().fill(c.blue)).foregroundStyle(.white)
+    }
+
+    private func statusTag(_ status: String) -> some View {
+        let flying = status == "Flying"
+        return Text(status).font(.caption2.weight(.bold))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Capsule().fill(flying ? c.blueSoft : c.greenSoft))
+            .foregroundStyle(flying ? c.blue : c.green)
+    }
+
+    private func expandedBinding(_ m: MissionsData.Mission) -> Binding<Bool> {
+        Binding(
+            get: { model.expanded.contains(m.id) || !query.isEmpty },
+            set: { open in
+                if open {
+                    model.expanded.insert(m.id)
+                    if !m.current { model.send("selectMission", m.id) }   // opening a mission makes it current
+                } else {
+                    model.expanded.remove(m.id)
+                }
+            })
+    }
+
+    @ViewBuilder private func missionGroup(_ m: MissionsData.Mission) -> some View {
+        DisclosureGroup(isExpanded: expandedBinding(m)) {
+            ForEach(m.sorties) { sortieRow($0, in: m) }
+            if !m.closed {
+                Button { model.send("addSortie", m.id) } label: {
+                    Label("Add sortie", systemImage: "plus.circle.fill").font(.body.weight(.semibold))
+                }
+                .listRowBackground(c.card)
+            } else if m.sorties.isEmpty {
+                Text("No sorties").foregroundStyle(c.muted).listRowBackground(c.card)
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(m.number).font(.headline).foregroundStyle(c.text)
+                    if m.current { currentTag() }
+                }
+                if !m.detail.isEmpty {
+                    Text(m.detail).font(.subheadline).foregroundStyle(c.muted).lineLimit(1)
+                }
+            }
+            .padding(.vertical, 4)
+            .contextMenu {
+                if !m.current {
+                    Button { model.send("selectMission", m.id) } label: { Label("Make current", systemImage: "checkmark.circle") }
+                }
+                Button { model.send("missionDetails", m.id) } label: { Label("Mission details", systemImage: "info.circle") }
+                if !m.closed {
+                    Button { model.send("addSortie", m.id) } label: { Label("Add sortie", systemImage: "plus") }
+                }
+                Divider()
+                Button { model.send("toggleClosed", m.id) } label: {
+                    m.closed ? Label("Reopen mission", systemImage: "lock.open") : Label("Close mission", systemImage: "lock")
+                }
+            }
+        }
+        .listRowBackground(c.card)
+    }
+
+    @ViewBuilder private func sortieRow(_ s: MissionsData.Sortie, in m: MissionsData.Mission) -> some View {
+        Button { model.send("openSortie", s.id) } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(s.label).font(.body.weight(.semibold)).foregroundStyle(c.text)
+                        if s.current { currentTag() }
+                        if !s.status.isEmpty { statusTag(s.status) }
+                    }
+                    Text(s.meta).font(.footnote).foregroundStyle(c.muted).lineLimit(2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
+            }
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(s.current ? c.blueSoft : c.card)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button(role: .destructive) { deleting = s } label: { Label("Delete", systemImage: "trash") }
+            if !m.closed {
+                Button { model.send("copySortie", s.id) } label: { Label("Copy", systemImage: "doc.on.doc") }.tint(c.blue)
+            }
+        }
+        .contextMenu {
+            Button { model.send("openSortie", s.id) } label: { Label("Open", systemImage: "arrow.right.circle") }
+            if !m.closed {
+                Button { model.send("copySortie", s.id) } label: { Label("Copy sortie", systemImage: "doc.on.doc") }
+            }
+            Divider()
+            Button(role: .destructive) { deleting = s } label: { Label("Delete sortie", systemImage: "trash") }
+        }
+    }
+}
+
+final class MissionsPanel {
+    static let shared = MissionsPanel()
+    weak var plugin: MissionLogPlugin?
+    let model = MissionsModel()
+    private var host: UIHostingController<MissionsScreen>?
+
+    init() {
+        model.send = { [weak self] act, id in self?.plugin?.missionsAction(act, id: id) }
+    }
+
+    func show(in web: UIView, parent: UIViewController?, frame: CGRect, data: MissionsData) {
+        model.apply(data)
+        let hosting: UIHostingController<MissionsScreen>
+        if let existing = host {
+            hosting = existing
+        } else {
+            hosting = UIHostingController(rootView: MissionsScreen(model: model))
+            hosting.view.backgroundColor = .clear
+            parent?.addChild(hosting)
+            web.addSubview(hosting.view)
+            hosting.didMove(toParent: parent)
+            host = hosting
+        }
+        if hosting.view.superview !== web { web.addSubview(hosting.view) }
+        hosting.overrideUserInterfaceStyle = data.dark ? .dark : .light
+        hosting.view.frame = frame
+        hosting.view.isHidden = false
+    }
+
+    func setFrame(_ frame: CGRect) { host?.view.frame = frame }
+    func setVisible(_ visible: Bool) { host?.view.isHidden = !visible }
+
+    func hide() {
+        guard let hosting = host else { return }
+        hosting.willMove(toParent: nil)
+        hosting.view.removeFromSuperview()
+        hosting.removeFromParent()
+        host = nil
     }
 }
 

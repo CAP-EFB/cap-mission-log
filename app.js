@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.40.3';
+const APP_VERSION = '1.41.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3032,6 +3032,8 @@ async function syncWakeLock() {
 /* ---------- toast ---------- */
 
 function toast(message, actionLabel, action) {
+  // the native Missions list covers the page's toast: it shows the message itself
+  if (nativeMissionsOn && !actionLabel) { Native.MissionLog.missionsToast({ text: message }).catch(() => {}); return; }
   const el = $('#toast');
   if (!el) return;
   el.innerHTML = '<span>' + esc(message) + '</span>' +
@@ -3197,7 +3199,7 @@ function render() {
   if (activeTab !== 'logbook' && !activeSortie()) activeTab = 'logbook';
   if (activeTab !== 'fly' && positionMap) closePositionView();
   if (activeTab !== 'notes' && noteDictation) stopNoteDictation();
-  document.documentElement.classList.toggle('page-full', activeTab === 'notes' || activeTab === 'sketch');
+  document.documentElement.classList.toggle('page-full', activeTab === 'notes' || activeTab === 'sketch' || activeTab === 'logbook');
   if (activeTab === 'logbook') view.innerHTML = logbookView();
   else if (activeTab === 'plan') view.innerHTML = planView(log);
   else if (activeTab === 'fly') {
@@ -3211,6 +3213,7 @@ function render() {
   else if (activeTab === 'sign') view.innerHTML = signView(log);
 
   updateOutputs();
+  if (activeTab === 'logbook') showNativeMissions(); else hideNativeMissions();
 
   // Each drops its controller when its canvas is not on the current tab.
   setupSketch();
@@ -3480,85 +3483,119 @@ function closedBadge(mission) {
 /* ---------- Missions tab ----------
    The first tab: the picked mission with its sorties, then every other mission
    on this iPad, newest first. Missions come from WMIRS; + adds one here. */
-/* One mission in the list, as in WMIRS: its number, name and sorties at a
-   glance; the open one shows its air sorties and what can be done with it.
-   The current mission (the one the other tabs are about) is marked. */
-let expandedMissionId;   // the mission opened in the list; starts as the current one
-
-// The one tag for "the mission or sortie the other tabs are about".
-function currentTag() {
-  return '<span class="current-tag">Current</span>';
-}
-
-function missionItemHTML(mission) {
-  const sorties = missionSorties(mission.id);
-  const missionHobbs = sorties.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
-  const current = mission.id === state.activeMissionId;
-  const openId = expandedMissionId === undefined ? state.activeMissionId : expandedMissionId;
-  const expanded = mission.id === openId;
-  const meta = [mission.name, mission.symbol, mission.date,
-    sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
-    missionHobbs ? fmtDecimal(missionHobbs, 1) + ' Hobbs' : ''].filter(Boolean).join(' · ');
-  return `<div class="mlist-item${expanded ? ' open' : ''}${current ? ' current' : ''}">
-      <button type="button" class="mlist-head" data-act="mission-toggle" data-id="${esc(mission.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
-        <svg class="mlist-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span class="mlist-main">
-          <span class="mlist-num">${esc(missionTitle(mission))}${current ? currentTag() : ''}</span>
-          <span class="mlist-meta">${esc(meta)}</span>
-        </span>
-      </button>
-      ${expanded ? `<div class="mlist-body">
-        <div class="mlist-sub">Air sorties</div>
-        ${sorties.length ? `<div class="log-list">${sorties.map((l, i) => mission.closed ? sortieCardRowHTML(l, i) : `<div class="sortie-line">
-            ${sortieCardRowHTML(l, i)}
-            <button type="button" class="sortie-copy" data-act="dup-sortie" data-id="${esc(l.id)}" aria-label="Copy ${esc(sortieLabel(l, i))}" title="Copy sortie">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-              <span>Copy</span>
-            </button>
-          </div>`).join('')}</div>`
-          : '<p class="sheet-note" style="margin:0 0 10px">No sorties yet. Add each air sortie of this mission as it is in WMIRS.</p>'}
-        <div class="btn-row">
-          ${mission.closed ? '' : '<button type="button" class="btn primary" data-act="add-sortie">+ Add sortie</button>'}
-          <button type="button" class="btn" data-act="edit-mission">Mission details</button>
-          <button type="button" class="btn" data-act="toggle-mission-closed">${mission.closed ? 'Reopen mission' : 'Close mission'}</button>
-        </div>
-      </div>` : ''}
-    </div>`;
-}
 
 /* Missions, as WMIRS lists them: one list of Open and Closed missions, newest
    first. Tapping a mission makes it current and opens it to its air sorties;
    tapping it again folds it away. Totals sit in their own card below. */
 function logbookView() {
-  const all = missionsInOrder();
-  const open = all.filter(m => !m.closed);
-  const closed = all.filter(m => m.closed);
+  // the list itself is native (SwiftUI), drawn over this place by showNativeMissions()
+  return '<div class="page-fill missions-fill" id="missions-native"></div>';
+}
+
+/* The native Missions list: what it shows, sent as JSON each time the page
+   renders, and what its taps do. */
+function missionsData() {
   const hobbs = state.logs.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
   const nm = state.logs.reduce((sum, l) => { const t = trackStats(l); return sum + (t ? t.nm : 0); }, 0);
-  const section = (label, list) => list.length ? `<div class="mlist-section">
-      <div class="mlist-label">${label} <span class="count-badge">${list.length}</span></div>
-      <div class="mlist">${list.map(missionItemHTML).join('')}</div>
-    </div>` : '';
-  return `<div class="stack">
-    <section class="card">
-      <div class="card-head">
-        <div class="head-left"><h2>Missions</h2></div>
-        <button type="button" class="btn primary" data-act="new-mission">+ Add mission</button>
-      </div>
-      ${all.length ? section('Open', open) + section('Closed', closed)
-        : '<div class="empty"><strong>No missions yet</strong>Add each mission from WMIRS with + Add mission, then its air sorties.</div>'}
-    </section>
-    <section class="card">
-      <div class="card-head"><div class="head-left"><h2>Totals</h2></div></div>
-      <div class="totals" style="grid-template-columns:repeat(4,1fr);margin-top:0">
-        <div class="total"><div class="tl">Missions</div><div class="tv">${state.missions.length}</div></div>
-        <div class="total"><div class="tl">Sorties</div><div class="tv">${state.logs.length}</div></div>
-        <div class="total"><div class="tl">Hobbs</div><div class="tv">${fmtDecimal(hobbs, 1) || '0.0'}</div></div>
-        <div class="total"><div class="tl">Tracked</div><div class="tv">${Math.round(nm)} NM</div></div>
-      </div>
-      <div class="sheet-note">Missions and their air sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.</div>
-    </section>
-  </div>`;
+  const theme = state.settings.theme || 'auto';
+  return {
+    dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
+    missions: missionsInOrder().map(mission => {
+      const sorties = missionSorties(mission.id);
+      const missionHobbs = sorties.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
+      return {
+        id: mission.id,
+        number: missionTitle(mission),
+        detail: [mission.name, mission.symbol, mission.date,
+          sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
+          missionHobbs ? fmtDecimal(missionHobbs, 1) + ' Hobbs' : ''].filter(Boolean).join(' · '),
+        closed: !!mission.closed,
+        current: mission.id === state.activeMissionId,
+        sorties: sorties.map((l, i) => {
+          const crew = crewInOrder(l).map(m => m.name).filter(Boolean);
+          const times = l.times.engineStart.time
+            ? fmtZ(l.times.engineStart.time) + (l.times.shutDown.time ? '–' + fmtZ(l.times.shutDown.time) : ' →')
+            : 'not flown yet';
+          return {
+            id: l.id,
+            label: sortieLabel(l, i),
+            meta: [l.sortieType, (l.aircraft || 'no tail') + (l.callsign ? ' · ' + l.callsign : ''), times,
+              (l.entries.length + l.observations.length) + ' logged', crew.join(', ')].filter(Boolean).join(' · '),
+            status: sortieStatus(l),
+            current: l.id === state.activeId && mission.id === state.activeMissionId
+          };
+        })
+      };
+    }),
+    totals: [
+      { label: 'Missions', value: String(state.missions.length) },
+      { label: 'Sorties', value: String(state.logs.length) },
+      { label: 'Hobbs', value: fmtDecimal(hobbs, 1) || '0.0' },
+      { label: 'Tracked', value: Math.round(nm) + ' NM' }
+    ]
+  };
+}
+
+let nativeMissionsOn = false;
+let missionsObserver = null;
+
+function showNativeMissions() {
+  const el = $('#missions-native');
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  nativeMissionsOn = true;
+  Native.MissionLog.missionsShow({ x: r.left, y: r.top, width: r.width, height: r.height, data: JSON.stringify(missionsData()) })
+    .then(() => { if ($('#overlay').classList.contains('show')) nativeMissionsVisible(false); })
+    .catch(err => console.warn('[missions]', err));
+  if (missionsObserver) missionsObserver.disconnect();
+  if (window.ResizeObserver) {
+    missionsObserver = new ResizeObserver(() => {
+      const box = $('#missions-native');
+      if (!box || !nativeMissionsOn) return;
+      const b = box.getBoundingClientRect();
+      Native.MissionLog.missionsFrame({ x: b.left, y: b.top, width: b.width, height: b.height }).catch(() => {});
+    });
+    missionsObserver.observe(el);
+  }
+}
+
+function hideNativeMissions() {
+  if (!nativeMissionsOn) return;
+  nativeMissionsOn = false;
+  if (missionsObserver) { missionsObserver.disconnect(); missionsObserver = null; }
+  Native.MissionLog.missionsHide().catch(() => {});
+}
+
+function nativeMissionsVisible(visible) {
+  if (nativeMissionsOn) Native.MissionLog.missionsVisible({ visible }).catch(() => {});
+}
+
+// Make a mission the current one, on its last sortie.
+function selectMission(id) {
+  if (!missionById(id) || state.activeMissionId === id) return;
+  const sorties = missionSorties(id);
+  state.activeMissionId = id;
+  state.activeId = sorties.length ? sorties[sorties.length - 1].id : '';
+  save();
+}
+
+const MISSIONS_ACTIONS = {
+  selectMission: id => { selectMission(id); render(); },
+  openSortie: id => switchLog(id),
+  copySortie: id => duplicateSortie(id),
+  deleteSortie: id => deleteLog(id, true),
+  addMission: () => openNewMissionSheet(),
+  addSortie: id => { selectMission(id); render(); addSortie(); },
+  missionDetails: id => { selectMission(id); render(); openMissionSheet(); },
+  toggleClosed: id => { const m = missionById(id); if (m) setMissionClosed(m, !m.closed); }
+};
+
+if (NATIVE) {
+  Native.MissionLog.addListener('missionsAction', ({ act, id }) => {
+    const run = MISSIONS_ACTIONS[act];
+    if (run) run(id);
+    else console.warn('[missions] unknown action', act);
+  });
 }
 
 // Close or reopen a mission. Closing puts it away: it moves to the Closed part
@@ -3686,15 +3723,26 @@ function addMission(values) {
   toast('Mission ' + value + ' added · now add its first sortie');
 }
 
+// The one tag for "the mission or sortie the other tabs are about".
+function currentTag() {
+  return '<span class="current-tag">Current</span>';
+}
+
+// Closed, Signed or Flying: what a sortie row says about the sortie.
+function sortieStatus(l) {
+  if (l.closed) return 'Closed';
+  if (l.signoff.signature) return 'Signed';
+  if (l.times.engineStart.time && !l.times.shutDown.time) return 'Flying';
+  return '';
+}
+
 function sortieCardRowHTML(l, index) {
   const crew = crewInOrder(l).map(m => m.name).filter(Boolean);
   const times = l.times.engineStart.time
     ? fmtZ(l.times.engineStart.time) + (l.times.shutDown.time ? '–' + fmtZ(l.times.shutDown.time) : ' →')
     : 'not flown yet';
-  const flying = l.times.engineStart.time && !l.times.shutDown.time;
-  const signed = l.closed ? '<span class="sortie-signed">Closed</span>'
-    : l.signoff.signature ? '<span class="sortie-signed">Signed</span>'
-    : flying ? '<span class="sortie-signed flying">Flying</span>' : '';
+  const status = sortieStatus(l);
+  const signed = status ? `<span class="sortie-signed${status === 'Flying' ? ' flying' : ''}">${status}</span>` : '';
   const meta = [l.sortieType, (l.aircraft || 'no tail') + (l.callsign ? ' · ' + l.callsign : ''), times,
     (l.entries.length + l.observations.length) + ' logged', crew.join(', '),
     l.receivedFrom ? 'from ' + l.receivedFrom : ''].filter(Boolean).join(' · ');
@@ -6024,7 +6072,7 @@ function openSheet(options) {
   </div>`;
   overlay.classList.add('show');
   document.documentElement.classList.add('sheet-open');
-  if (NATIVE) nativeSketchVisible(false);
+  if (NATIVE) { nativeSketchVisible(false); nativeMissionsVisible(false); }
 }
 
 function closeSheet() {
@@ -6034,6 +6082,7 @@ function closeSheet() {
   overlay.innerHTML = '';
   document.documentElement.classList.remove('sheet-open');
   if (NATIVE && activeTab === 'sketch') nativeSketchVisible(true);
+  if (NATIVE && activeTab === 'logbook') nativeMissionsVisible(true);
   const callback = sheetOnClose;
   sheetOnClose = null;
   if (typeof callback === 'function') callback();
@@ -7191,18 +7240,20 @@ function deleteMission() {
   toast('Mission deleted');
 }
 
-function deleteLog() {
-  const log = activeSortie();
+// Delete a sortie: the open one (asks first), or one the Missions list
+// already confirmed (stays on Missions).
+function deleteLog(id, confirmed) {
+  const log = id ? state.logs.find(l => l.id === id) : activeSortie();
   if (!log) return;
   const sorties = missionSorties(log);
   const index = sorties.indexOf(log);
-  if (!confirm('Delete ' + sortieLabel(log, index) + ' of ' + missionTitle(missionOf(log)) +
+  if (!confirmed && !confirm('Delete ' + sortieLabel(log, index) + ' of ' + missionTitle(missionOf(log)) +
     ' and all of its entries? This cannot be undone.')) return;
   state.logs.splice(state.logs.indexOf(log), 1);
   const rest = sorties.filter(other => other !== log);
-  state.activeId = rest.length ? rest[rest.length - 1].id : '';
+  if (state.activeId === log.id) state.activeId = rest.length ? rest[rest.length - 1].id : '';
   closeSheet();
-  activeTab = defaultTab();
+  if (!confirmed) activeTab = defaultTab();
   save();
   render();
   pruneSavedMaps();
@@ -8658,24 +8709,6 @@ const actions = {
     if (mission) setMissionClosed(mission, !mission.closed);
   },
   'show-missions': () => switchTab('logbook'),
-  'mission-toggle': el => {
-    const id = el.dataset.id;
-    if (!missionById(id)) return;
-    const openId = expandedMissionId === undefined ? state.activeMissionId : expandedMissionId;
-    if (id === openId && id === state.activeMissionId) {
-      expandedMissionId = null;
-      render();
-      return;
-    }
-    if (id !== state.activeMissionId) {
-      const sorties = missionSorties(id);
-      state.activeMissionId = id;
-      state.activeId = sorties.length ? sorties[sorties.length - 1].id : '';
-      save();
-    }
-    expandedMissionId = id;
-    render();
-  },
   'del-mission': () => deleteMission(),
   'new-mission': () => openNewMissionSheet(),
   'nm-save': () => saveNewMission(),
