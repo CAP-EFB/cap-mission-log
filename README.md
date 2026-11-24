@@ -1,10 +1,9 @@
 # Mission Log
 
-An offline, iPad-first version of the CAP Observer Mission Log kneeboard card. It runs as a
-single-page web app, installs to the iPad home screen, autosaves on the device, and prints a
-two-page mission log to PDF (long logs can add a continuation page).
-
-**Live app:** https://missionlog.io/
+An offline iPad app for the CAP Observer Mission Log kneeboard card, published as **Aircrew Mission
+Log** (in beta on TestFlight). It autosaves on the device and prints a two-page mission log to PDF
+(long logs can add a continuation page). The web version that ran at missionlog.io is retired; that
+address now carries a short page about the app and the privacy policy (`site/`).
 
 ## What it does
 
@@ -105,35 +104,32 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
 - **Disclaimer & terms** — shown on first use and must be accepted to continue; available afterwards
   from the menu.
 - **Feedback** — Menu → Send feedback opens the feedback form (https://forms.gle/EBEkXN8LNWNPL8VG7).
-- **Offline** — a service worker caches the whole app. After the first load it works with no
-  signal. Maps work offline where they were saved (see Offline maps). Data never leaves the iPad unless you export it.
+- **Offline** — the app carries all its files, so it works with no signal. Maps work offline where they were saved (see Offline maps). Data never leaves the iPad unless you export it.
 
 ## Install on the iPad
 
-1. Open the live URL in **Safari** on the iPad.
-2. Tap **Share → Add to Home Screen**.
-3. Launch it from the new icon.
-4. When prompted, allow **Location** if you want GPS. (Settings → Privacy & Security →
+1. Install **TestFlight** from the App Store.
+2. Open the TestFlight invite for **Aircrew Mission Log** and tap **Install**.
+3. When prompted, allow **Location** if you want GPS. (Settings → Privacy & Security →
    Location Services must be on. On a Wi-Fi-only iPad the fix comes from Wi-Fi positioning and
    may be coarse; cellular iPads have a real GPS receiver.)
 
-The first load requires a connection so Safari can install the service worker. Everything after
-that, including the sketch pad and GPS *after* permission is granted, works offline.
+Logs from the retired web version stay in its home-screen web app. Move them with **Menu → Export
+backup** there and **Menu → Import backup** in the app.
 
 ## Data and backups
 
 Logs are stored in IndexedDB, with a localStorage mirror as a fallback. There is no account and
 no server; nothing is uploaded. Autosave runs about half a second after each change.
 
-Safari can evict website data after long periods of disuse. Export a JSON backup after each
+Deleting the app deletes its logs. Export a JSON backup after each
 mission from **Menu → Export backup**, and save the PDF to Files. The JSON backup can be
 re-imported on the same or another iPad. Photos are compressed to at most 1600 px and are
 included in both the backup and the PDF.
 
 ## Printing
 
-**Menu → Print / Save PDF**, then choose **Save to Files** or **Print** in the share sheet. On a computer,
-the browser print dialog opens. The PDF has:
+**Menu → Print / Save PDF**, then choose **Save to Files** or **Print** in the share sheet. The PDF has:
 
 1. Mission/crew/frequency block, flight times and totals, the flight log table and OPS checks.
 2. Notes, sketch, observations (including photos) and the certification/signature block.
@@ -143,37 +139,27 @@ The app icon and emblem appear in the app header and on printed headers.
 
 ## Development
 
-No build step. Serve the folder over HTTP (the service worker and GPS need a secure origin;
-`localhost` counts):
-
-```sh
-cd observer-log
-python3 -m http.server 4173
-# open http://localhost:4173
-```
-
-On an iPad on the same network, use an HTTPS host (GitHub Pages, Netlify, Cloudflare Pages,
-etc.) — plain `http://192.168.x.x` will not register the service worker or allow GPS.
+The app is a page (`index.html`, `app.js`, `styles.css`) inside a Capacitor iPad app, with native
+screens and plugins in Swift. It runs only in the app: build it with `npm run sync` and Xcode (see
+below), on the simulator or an iPad.
 
 ### Files
 
 | File | Purpose |
 | --- | --- |
 | `index.html` | App shell, top bar, tab bar |
-| `styles.css` | Screen layout, dark mode, print stylesheet |
+| `styles.css` | Screen layout and dark mode |
 | `app.js` | State, storage, GPS, sketch/signature, rendering, PDF builder |
-| `sw.js` | Offline cache (bump `CACHE` when shipping changes) |
+| `ios/App/App/MissionLogPlugin.swift` | Native plugin: Missions list, forms, PencilKit, dictation, scan, track, Live Activity |
 | `vendor/` | Bundled jsPDF + AutoTable for in-app PDF export; pdf-lib and the blank CAPF 104 for the form |
-| `manifest.webmanifest` | Home-screen metadata |
-| `icons/` | App icons and the header emblem |
+| `icons/` | The header logo and map artwork |
+| `site/` | missionlog.io: the page about the app and the privacy policy |
 
 ## iPad app (Capacitor)
 
-The same web code also ships as a native iPad app built with [Capacitor](https://capacitorjs.com).
-The Xcode project is in `ios/`; the web files are copied into it, so the app works offline without a
-service worker. Inside the app, GPS, the share sheet and files go through native plugins
-(`@capacitor/geolocation`, `@capacitor/share`, `@capacitor/filesystem`); in a browser the same code
-uses the web APIs.
+Mission Log is built with [Capacitor](https://capacitorjs.com). The Xcode project is in `ios/`; the
+page's files are copied into it, so the app works offline. GPS, the share sheet and files go through
+native plugins (`@capacitor/geolocation`, `@capacitor/share`, `@capacitor/filesystem`).
 
 Needs Xcode (from the Mac App Store) and Node.
 
@@ -210,8 +196,8 @@ npm run open         # open ios/App in Xcode, then build and run on a simulator 
 **TestFlight / App Store:** `scripts/testflight.sh` builds the release app and uploads it to App Store
 Connect (app "Aircrew Mission Log", bundle ID `io.missionlog.app`, team `G3Q54YD3D3`). The store version
 is `APP_VERSION` from `app.js`; the build number is the UTC date and time, so each upload is higher.
-`--no-upload` builds the signed package only. The privacy policy is `privacy.html`,
-published with the app at https://missionlog.io/privacy.html.
+`--no-upload` builds the signed package only. The privacy policy is `site/privacy.html`,
+published at https://missionlog.io/privacy.html.
 
 Run `npm run sync` after every change to `index.html`, `app.js`, `styles.css`, `icons/` or `vendor/`.
 App ID: `io.missionlog.app`. Location, camera and photo permission texts are in
@@ -219,24 +205,12 @@ App ID: `io.missionlog.app`. Location, camera and photo permission texts are in
 
 ## Deployment
 
-`main` holds the source. The live site is served from the **`gh-pages`** branch root
-(`CAP-EFB/cap-mission-log`), because the legacy Pages builder on `main` was unreliable after the repo move.
+`main` holds the source. The app ships through TestFlight (`scripts/testflight.sh`, above).
 
-Edit and commit on `main`, then publish the static files:
-
-```sh
-git add .
-git commit -m "Mission Log 1.3.0"
-git push origin main
-./deploy-pages.sh
-```
-
-The script copies `index.html`, `app.js`, `styles.css`, `sw.js`, the manifest and `icons/` to
-`gh-pages` and pushes it. Pages then serves `https://missionlog.io/` (the repository's custom domain;
-`cap-efb.github.io/cap-mission-log/` redirects there).
-
-When you change the app, bump `CACHE` in `sw.js` (for example `observer-log-v1.1.6`) so
-installed copies pick up the new files. The `deploy-pages.sh` script also copies `vendor/`.
+missionlog.io is served from the **`gh-pages`** branch root (`CAP-EFB/cap-mission-log`). It carries
+`site/`: a page about the app, with how to move logs out of the retired web version, and the privacy
+policy. `./deploy-pages.sh` replaces everything on `gh-pages` except `CNAME` and `.nojekyll` with
+`site/` and pushes it.
 
 ## Trademark note
 

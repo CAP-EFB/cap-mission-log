@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Privacy · Mission Log</title>
-  <meta name="description" content="Aircrew Mission Log keeps everything on your iPad: no accounts, no analytics, no tracking.">
+  <title>Mission Log</title>
+  <meta name="description" content="Aircrew Mission Log is an iPad app for Civil Air Patrol aircrews.">
   <meta name="theme-color" content="#062a55">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
   <style>
@@ -174,79 +174,36 @@
   </style>
 </head>
 <body>
-
+  <header class="hero">
+    <div class="wrap">
+      <div class="hero-row">
+        <img src="icons/icon-192.png" alt="" width="84" height="84">
+        <div>
+          <h1>Mission Log</h1>
+          <div class="tag">An iPad app for Civil Air Patrol aircrews</div>
+        </div>
+      </div>
+      <p class="lead">Mission Log is now an iPad app, <strong>Aircrew Mission Log</strong>, in beta through
+        Apple&rsquo;s TestFlight. The web version that ran here has been retired.</p>
+      <a class="btn" href="https://cap-efb.github.io/">About Mission Log</a>
+    </div>
+  </header>
   <div class="wrap">
     <main>
       <section class="card">
-        <h2>Privacy policy</h2>
+        <h2>Used the web version?</h2>
         <div class="card-body">
-          <p><strong>Aircrew Mission Log</strong> (Mission Log) keeps everything you enter on your iPad. There are no accounts, no analytics, no advertising and no tracking. Nothing you log is sent to the developer or to anyone else unless you choose to share it.</p>
-          <p class="small-note">Effective 23 November 2026. Applies to the iPad app and to the web version at missionlog.io.</p>
+          <p>Your logs are still in the home-screen web app on your iPad, and it keeps opening from there.
+            To move them into the iPad app:</p>
+          <ol class="steps" style="margin-top:14px">
+            <li>Open the home-screen web app and tap <strong>Menu &rsaquo; Export backup</strong>. Save the .json file to Files.</li>
+            <li>In the iPad app, tap <strong>Menu &rsaquo; Import backup</strong> and pick that file.</li>
+          </ol>
         </div>
       </section>
-
-      <section class="card">
-        <h2>What stays on your iPad</h2>
-        <div class="card-body">
-          <ul class="plain">
-            <li>Missions, sorties, briefs, checkpoints, observations, notes, sketches, signatures, flight tracks and photos are stored only in the app's storage on your iPad.</li>
-            <li>Deleting the app deletes them. Back up with <strong>Export backup</strong> in the menu if you want to keep them.</li>
-            <li>Nothing is synced to iCloud or to any server by Mission Log.</li>
-          </ul>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Permissions and why</h2>
-        <div class="card-body">
-          <ul class="plain">
-            <li><strong>Location</strong>: shows your position, accuracy and CAP grid; stamps checkpoints and observations; and records the flight track from Engine Start to Shut Down, also while another app such as ForeFlight is in front. The track stays on the iPad.</li>
-            <li><strong>Camera and photos</strong>: photos you attach to observations, and printed pages you scan into your notes. Scanned text is read on the iPad.</li>
-            <li><strong>Microphone and speech recognition</strong>: only while you use Dictate in Notes, to turn speech into text. Mission Log asks for recognition on the iPad itself; where the iPad cannot do that, Apple's speech recognition may process the audio under <a href="https://www.apple.com/legal/privacy/">Apple's privacy policy</a>. Audio is not stored.</li>
-            <li><strong>Notifications</strong>: reminders when an OPS check is due.</li>
-            <li><strong>Live Activity</strong>: the sortie's phase and next OPS check on the Lock Screen.</li>
-          </ul>
-          <p>You can change any of these in the iPad's Settings at any time.</p>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>What goes over the network</h2>
-        <div class="card-body">
-          <p>To show maps, Mission Log downloads chart tiles and aviation data for the area on screen, as any map does. These requests carry no personal information, but like every web request they reveal your IP address and the map area to the provider:</p>
-          <ul class="plain">
-            <li>FAA aeronautical charts and the FAA Aeronautical Data Delivery Service (airspace, airports, navaids, waypoints)</li>
-            <li>USGS The National Map (topographic map)</li>
-            <li>Esri (shaded relief terrain)</li>
-          </ul>
-          <p>Saved offline maps are kept on the iPad. The web version is served from GitHub Pages, which keeps standard server logs.</p>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>When you share</h2>
-        <div class="card-body">
-          <p>PDFs, backups, GPX tracks and CAPF 104 forms leave the iPad only when you share them yourself, through the iPad's share sheet, to the person or app you choose. The feedback form is a Google Form you open on purpose; what you write there is covered by Google's privacy policy.</p>
-        </div>
-      </section>
-
-      <section class="card">
-        <h2>Children, changes and contact</h2>
-        <div class="card-body">
-          <p>Mission Log is made for Civil Air Patrol aircrew and does not knowingly collect information from anyone. If this policy changes, the new version will be posted on this page with a new date. Questions go through the <a href="https://forms.gle/EBEkXN8LNWNPL8VG7">feedback form</a>.</p>
-        </div>
-      </section>
+      <p style="font-size:14px;color:var(--muted)"><a href="privacy.html">Privacy policy</a> &middot; Source code:
+        <a href="https://github.com/CAP-EFB/cap-mission-log">github.com/CAP-EFB/cap-mission-log</a></p>
     </main>
-
-    <footer>
-      <p><a href="./">Open Mission Log</a> · <a href="https://cap-efb.github.io/">About and install</a></p>
-      <p>
-        Mission Log is a personal tool made by a CAP member. It is not an official Civil Air Patrol
-        product and is not affiliated with or endorsed by Civil Air Patrol, Inc. or the United States
-        Air Force.
-      </p>
-    </footer>
   </div>
-
 </body>
 </html>

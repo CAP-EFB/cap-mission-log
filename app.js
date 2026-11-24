@@ -1,11 +1,12 @@
 'use strict';
 
 /* =========================================================================
-   Mission Log — offline CAP observer mission log
-   All data stays in the browser (IndexedDB with a localStorage mirror).
+   Mission Log — offline CAP observer mission log, an iPad app
+   All data stays on the iPad, in the app's web view storage (IndexedDB with a
+   localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.41.0';
+const APP_VERSION = '1.42.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -322,14 +323,11 @@ function coordPair(latRaw, lonRaw) {
 /* ---------- GPS ---------- */
 
 /* ---------- native shell ----------
-   In the iPad app (Capacitor) GPS, sharing and files go through native plugins;
-   in a browser the same calls fall back to the web APIs. */
-const NATIVE = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
-// registerPlugin comes from vendor/capacitor.js, which only the app build loads.
-const registerNativePlugin = NATIVE
-  ? ((window.capacitorExports && window.capacitorExports.registerPlugin) || window.Capacitor.registerPlugin)
-  : null;
-const Native = NATIVE ? {
+   Mission Log is an iPad app (Capacitor): GPS, sharing, files and the rest go
+   through native plugins. */
+// registerPlugin comes from vendor/capacitor.js, which the app build loads.
+const registerNativePlugin = (window.capacitorExports && window.capacitorExports.registerPlugin) || window.Capacitor.registerPlugin;
+const Native = {
   Geolocation: registerNativePlugin('Geolocation'),
   Share: registerNativePlugin('Share'),
   Filesystem: registerNativePlugin('Filesystem'),
@@ -341,11 +339,10 @@ const Native = NATIVE ? {
   SplashScreen: registerNativePlugin('SplashScreen'),
   // our own Swift plugin in ios/App/App/MissionLogPlugin.swift
   MissionLog: registerNativePlugin('MissionLog')
-} : null;
+};
 
 // A short tap felt in the hand: a checkpoint or reading was recorded.
 function haptic(style) {
-  if (!NATIVE) return;
   Native.Haptics.impact({ style: style || 'MEDIUM' }).catch(() => {});
 }
 
@@ -382,8 +379,7 @@ function utcDateNear(hhmm) {
 /* ---------- flight recorder ----------
    From Engine Start to Shut Down the sortie's track is recorded. In the app
    the native recorder keeps going in the background (ForeFlight in front, iPad
-   locked) and writes to a file; the log copies it in when the app is open. In
-   a browser, points come from the live GPS while the page is on screen. */
+   locked) and writes to a file; the log copies it in when the app is open. */
 let trackSortieId = null;
 let trackPullTimer = null;
 const saveQuiet = () => save(true);
@@ -393,7 +389,7 @@ function sortieRunning(log) {
 }
 
 async function pullTrack(log) {
-  if (!NATIVE || !log) return;
+  if (!log) return;
   try {
     const result = await Native.MissionLog.readTrack({ sortieId: log.id });
     const points = (result && result.points) || [];
@@ -411,34 +407,20 @@ async function syncTrackRecorder() {
   if (!state) return;
   const recording = trackSortieId ? state.logs.find(l => l.id === trackSortieId) : null;
   if (trackSortieId && (!recording || !sortieRunning(recording) || !state.settings.recordTrack)) {
-    if (NATIVE) {
-      await Native.MissionLog.stopTrack().catch(() => {});
-      await pullTrack(recording);
-    }
+    await Native.MissionLog.stopTrack().catch(() => {});
+    await pullTrack(recording);
     trackSortieId = null;
   }
   const log = activeLog();
   if (!trackSortieId && state.settings.recordTrack && sortieRunning(log)) {
     trackSortieId = log.id;
-    if (NATIVE) await Native.MissionLog.startTrack({ sortieId: log.id }).catch(err => console.warn('recorder', err));
+    await Native.MissionLog.startTrack({ sortieId: log.id }).catch(err => console.warn('recorder', err));
   }
   renderGpsChip();
   clearInterval(trackPullTimer);
-  trackPullTimer = trackSortieId && NATIVE
+  trackPullTimer = trackSortieId
     ? setInterval(() => pullTrack(state.logs.find(l => l.id === trackSortieId)), 60000)
     : null;
-}
-
-// Browser fallback: a point every 10 s and 100 m from the live GPS.
-function recordWebTrackPoint(fix) {
-  if (NATIVE || !trackSortieId || !fix || fix.accuracy > 200) return;
-  const log = state.logs.find(l => l.id === trackSortieId);
-  if (!log) return;
-  const last = log.track[log.track.length - 1];
-  if (last && (fix.at - last[0] < 10000 || distanceMetres(last[1], last[2], fix.lat, fix.lon) < 100)) return;
-  log.track.push([fix.at, fix.lat, fix.lon, -9999, Math.round(fix.accuracy), -1, -1]);
-  saveQuiet();
-  if (positionMap) drawTrackOnMap();
 }
 
 function distanceMetres(lat1, lon1, lat2, lon2) {
@@ -514,7 +496,7 @@ function sortiePhase(t) {
 }
 
 function syncSortieActivity() {
-  if (!NATIVE || !state) return;
+  if (!state) return;
   const log = activeLog();
   const t = log.times;
   const running = sortieReady(log) && isValidTime(t.engineStart.time) && !t.shutDown.time;
@@ -540,7 +522,7 @@ function syncSortieActivity() {
 }
 
 async function scheduleOpsReminder() {
-  if (!NATIVE || !state) return;
+  if (!state) return;
   try {
     await Native.LocalNotifications.cancel({ notifications: [{ id: OPS_NOTIFICATION_ID }] });
     const at = opsReminderDue();
@@ -621,7 +603,6 @@ async function openSharedFile(url) {
 // Native set-up that needs the app to be running: status bar, keyboard bar,
 // splash screen, and files handed over by other apps.
 function startNative() {
-  if (!NATIVE) return;
   Native.StatusBar.setStyle({ style: 'DARK' }).catch(() => {});     // light text on the navy header
   Native.Keyboard.setAccessoryBarVisible({ isVisible: true }).catch(() => {});   // previous / next / Done
   Native.App.addListener('appUrlOpen', event => { if (event && event.url) openSharedFile(event.url); });
@@ -638,25 +619,14 @@ function startNative() {
 }
 
 /* While the on-screen keyboard is up, the tab bar steps aside so it does not
-   ride up over the form. The app is told by the keyboard plugin; a browser is
-   detected from the visual viewport shrinking. */
+   ride up over the form, as the keyboard plugin reports. */
 function setKeyboardOpen(open) {
   document.body.classList.toggle('keyboard-open', !!open);
 }
-if (NATIVE) {
-  Native.Keyboard.addListener('keyboardWillShow', () => setKeyboardOpen(true));
-  Native.Keyboard.addListener('keyboardWillHide', () => setKeyboardOpen(false));
-} else if (window.visualViewport) {
-  window.visualViewport.addEventListener('resize', () => {
-    setKeyboardOpen(window.innerHeight - window.visualViewport.height > 150);
-  });
-}
+Native.Keyboard.addListener('keyboardWillShow', () => setKeyboardOpen(true));
+Native.Keyboard.addListener('keyboardWillHide', () => setKeyboardOpen(false));
 
-function geoAvailable() {
-  return NATIVE || (!!navigator.geolocation && window.isSecureContext);
-}
-
-// Plugin errors are messages; turn them into the web API's error codes.
+// Plugin errors are messages; turn them into GeolocationPositionError codes.
 function nativeGeoError(err) {
   const message = String((err && (err.message || err.code)) || err || '');
   return { code: /denied|permission|not authori/i.test(message) ? 1 : /time ?out/i.test(message) ? 3 : 2, message };
@@ -664,20 +634,17 @@ function nativeGeoError(err) {
 
 const geo = {
   getCurrentPosition(ok, fail, options) {
-    if (!NATIVE) return navigator.geolocation.getCurrentPosition(ok, fail, options);
     Native.Geolocation.getCurrentPosition(options).then(ok, err => fail(nativeGeoError(err)));
     return undefined;
   },
   // Returns an id for clearWatch (a promise of one in the app).
   watchPosition(ok, fail, options) {
-    if (!NATIVE) return navigator.geolocation.watchPosition(ok, fail, options);
     return Native.Geolocation.watchPosition(options, (position, err) => {
       if (err) fail(nativeGeoError(err));
       else if (position) ok(position);
     });
   },
   clearWatch(id) {
-    if (!NATIVE) return navigator.geolocation.clearWatch(id);
     Promise.resolve(id).then(callbackId => Native.Geolocation.clearWatch({ id: callbackId })).catch(() => {});
     return undefined;
   }
@@ -709,14 +676,6 @@ function requestGps(force) {
     return Promise.resolve(lastGpsFix);
   }
   return new Promise((resolve, reject) => {
-    if (!NATIVE && !window.isSecureContext) {
-      reject({ code: 2, secure: true });
-      return;
-    }
-    if (!geoAvailable()) {
-      reject({ code: 2, unsupported: true });
-      return;
-    }
     geo.getCurrentPosition(
       position => {
         const fix = {
@@ -751,11 +710,6 @@ function freshFix() {
 
 function startGpsWatch() {
   if (gpsWatchId != null) return;
-  if (!geoAvailable()) {
-    gpsState = 'unavailable';
-    renderGpsChip();
-    return;
-  }
   gpsState = 'searching';
   renderGpsChip();
   gpsWatchId = geo.watchPosition(
@@ -770,7 +724,6 @@ function startGpsWatch() {
       gpsState = 'on';
       renderGpsChip();
       updatePositionSheet();
-      recordWebTrackPoint(lastGpsFix);
       if (sortieActivityOn && capGridName(lastGpsFix.lat, lastGpsFix.lon) !== lastActivityGrid) syncSortieActivity();
     },
     error => {
@@ -787,7 +740,7 @@ function startGpsWatch() {
 }
 
 function stopGpsWatch() {
-  if (gpsWatchId != null && geoAvailable()) geo.clearWatch(gpsWatchId);
+  if (gpsWatchId != null) geo.clearWatch(gpsWatchId);
   gpsWatchId = null;
   gpsState = 'off';
   renderGpsChip();
@@ -1599,7 +1552,6 @@ function flyLogHTML(log) {
       <button type="button" class="fly-round small" data-act="fly-log" aria-label="Close the flight log">${flyIcon('close')}</button>
     </div>
     <div class="fly-log-body stack">
-      ${installBannerHTML()}
       <section class="card tl-card-wrap" id="timeline-card">${timelineHTML(log)}</section>
       ${opsCardHTML(log)}
     </div>`;
@@ -2040,15 +1992,9 @@ function renderGpsChip() {
 }
 
 function gpsErrorText(error) {
-  if (error && error.secure) {
-    return 'GPS needs a secure page. Use the installed home-screen app or the https address.';
-  }
-  if (error && error.unsupported) return 'This browser does not support location.';
   const code = error && error.code;
   if (code === 1) {
-    return NATIVE
-      ? 'Location permission denied. Allow it in iPad Settings → Mission Log → Location.'
-      : 'Location permission denied. Turn on Location Services for Safari or Mission Log in iPad Settings.';
+    return 'Location permission denied. Allow it in iPad Settings → Mission Log → Location.';
   }
   if (code === 3) return 'GPS timed out. Move into the open and try again.';
   if (code === 2) return 'Location unavailable. Check that Location Services is on, then try again.';
@@ -2615,7 +2561,6 @@ function newState() {
       gpsLive: true,
       opsInterval: 30,
       hobbsPrompt: true,
-      installDismissed: false,
       recordTrack: true,
       chartLayer: 'sectional',   // the chart's map: sectional, topo or terrain
       termsAccepted: 0,
@@ -2975,17 +2920,13 @@ function save(quiet) {
     }
   }, 420);
   if (quiet) return;
-  if (NATIVE) {
-    clearTimeout(opsReminderTimer);
-    opsReminderTimer = setTimeout(() => { scheduleOpsReminder(); syncSortieActivity(); }, 1500);
-  }
+  clearTimeout(opsReminderTimer);
+  opsReminderTimer = setTimeout(() => { scheduleOpsReminder(); syncSortieActivity(); }, 1500);
   clearTimeout(trackSyncTimer);
   trackSyncTimer = setTimeout(syncTrackRecorder, 1200);
 }
 
 /* ---------- theme / wake lock ---------- */
-
-let wakeLock = null;
 
 function systemPrefersDark() {
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -3007,26 +2948,8 @@ function applyTheme() {
 
 }
 
-async function syncWakeLock() {
-  if (NATIVE) {
-    Native.MissionLog.setKeepAwake({ enabled: !!(state && state.settings.keepAwake) }).catch(() => {});
-    return;
-  }
-  const wanted = !!(state && state.settings.keepAwake);
-  if (!wanted) {
-    if (wakeLock) {
-      try { await wakeLock.release(); } catch (_) { /* ignore */ }
-      wakeLock = null;
-    }
-    return;
-  }
-  if (!('wakeLock' in navigator)) return;
-  try {
-    wakeLock = await navigator.wakeLock.request('screen');
-    wakeLock.addEventListener('release', () => { wakeLock = null; });
-  } catch (_) {
-    wakeLock = null;
-  }
+function syncWakeLock() {
+  Native.MissionLog.setKeepAwake({ enabled: !!(state && state.settings.keepAwake) }).catch(() => {});
 }
 
 /* ---------- toast ---------- */
@@ -3396,46 +3319,6 @@ function tachCardHTML(log) {
     </section>`;
 }
 
-/* ---------- install prompt ---------- */
-
-// Chrome, Edge and Android hand over an install prompt; Safari has none, so
-// there the banner spells out Share → Add to Home Screen.
-let installPromptEvent = null;
-
-window.addEventListener('beforeinstallprompt', event => {
-  event.preventDefault();
-  installPromptEvent = event;
-  if (state && activeTab === 'fly') renderWhenIdle();
-});
-window.addEventListener('appinstalled', () => {
-  installPromptEvent = null;
-  if (state && activeTab === 'fly') renderWhenIdle();
-});
-
-const SHARE_ICON = '<svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Share"><path d="M12 15V3"/><path d="M8 7l4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
-
-function installBannerHTML() {
-  if (NATIVE || isStandaloneApp() || state.settings.installDismissed) return '';
-  const ios = isIOSDevice();
-  if (!ios && !installPromptEvent) return '';   // nothing useful to offer here
-  const how = ios
-    ? `In Safari, tap ${SHARE_ICON} <strong>Share</strong>, then <strong>Add to Home Screen</strong>.`
-    : 'Install it to open from its own icon, full screen.';
-  return `<div class="install-banner">
-      <img src="icons/icon-192.png" alt="" width="52" height="52">
-      <div class="install-text">
-        <h3>Install Mission Log on this ${ios ? 'iPad' : 'device'}</h3>
-        <p>${how} It gets its own app icon, opens full screen and works with no signal.</p>
-        <p class="install-warn">Install before you start a log: logs made here in the browser do not move to the installed app.</p>
-        <div class="btn-row">
-          ${ios ? '<button class="btn small primary" data-act="help">Show me how</button>'
-                : '<button class="btn small primary" data-act="install-app">Install</button>'}
-          <button class="btn small" data-act="dismiss-install">Not now</button>
-        </div>
-      </div>
-    </div>`;
-}
-
 /* ---------- tabs, in the order of a sortie ----------
    Plan (briefing) → Fly (in the aircraft) → Notes → Debrief (after landing) → Sign. */
 
@@ -3476,9 +3359,6 @@ function missionTitle(mission) {
   return mission.number || 'Mission';
 }
 
-function closedBadge(mission) {
-  return mission.closed ? '<span class="mission-closed">Closed</span>' : '';
-}
 
 /* ---------- Missions tab ----------
    The first tab: the picked mission with its sorties, then every other mission
@@ -3590,13 +3470,11 @@ const MISSIONS_ACTIONS = {
   toggleClosed: id => { const m = missionById(id); if (m) setMissionClosed(m, !m.closed); }
 };
 
-if (NATIVE) {
-  Native.MissionLog.addListener('missionsAction', ({ act, id }) => {
-    const run = MISSIONS_ACTIONS[act];
-    if (run) run(id);
-    else console.warn('[missions] unknown action', act);
-  });
-}
+Native.MissionLog.addListener('missionsAction', ({ act, id }) => {
+  const run = MISSIONS_ACTIONS[act];
+  if (run) run(id);
+  else console.warn('[missions] unknown action', act);
+});
 
 // Close or reopen a mission. Closing puts it away: it moves to the Closed part
 // of the list, and its sortie tabs close.
@@ -3634,38 +3512,24 @@ function missionFieldsHTML(values, bind) {
 
 // Adding a mission: its WMIRS number (required), symbol, name, date and base.
 function openNewMissionSheet() {
-  // In the iPad app, a native form sheet: a centred card that iPadOS keeps
-  // clear of the keyboard, where the web sheet jumped as the keyboard rose.
-  if (NATIVE) {
-    const theme = state.settings.theme || 'auto';
-    Native.MissionLog.nativeForm({
-      title: 'Add mission',
-      subtitle: 'From WMIRS',
-      icon: 'text.book.closed',   // the Mission tab's book
-      dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
-      saveLabel: 'Add',
-      note: 'Only the mission number is required. The rest can be added later.',
-      fields: [
-        { key: 'number', label: 'Mission No.', placeholder: '27-T-3852', capitalize: 'characters', required: true, half: true },
-        { key: 'symbol', label: 'Mission Symbol', placeholder: 'A31', capitalize: 'characters', half: true },
-        { key: 'name', label: 'Mission Name', placeholder: 'As in WMIRS', capitalize: 'words' },
-        { key: 'date', label: 'Mission Date', kind: 'date', value: todayMissionDate() }
-      ]
-    }).then(result => {
-      if (result && result.values) addMission(result.values);
-    }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
-    return;
-  }
-  openSheet({
+  // a native form sheet: a centred card that iPadOS keeps clear of the keyboard
+  const theme = state.settings.theme || 'auto';
+  Native.MissionLog.nativeForm({
     title: 'Add mission',
-    sub: 'From WMIRS',
-    body: `${missionFieldsHTML({}, false)}
-    <p class="sheet-note">Only the mission number is required. The rest can be added later.</p>`,
-    footer: `<button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn primary" data-act="nm-save">Add mission</button>`
-  });
-  const number = $('#nm-number');
-  if (number) setTimeout(() => number.focus(), 60);
+    subtitle: 'From WMIRS',
+    icon: 'text.book.closed',   // the Mission tab's book
+    dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
+    saveLabel: 'Add',
+    note: 'Only the mission number is required. The rest can be added later.',
+    fields: [
+      { key: 'number', label: 'Mission No.', placeholder: '27-T-3852', capitalize: 'characters', required: true, half: true },
+      { key: 'symbol', label: 'Mission Symbol', placeholder: 'A31', capitalize: 'characters', half: true },
+      { key: 'name', label: 'Mission Name', placeholder: 'As in WMIRS', capitalize: 'words' },
+      { key: 'date', label: 'Mission Date', kind: 'date', value: todayMissionDate() }
+    ]
+  }).then(result => {
+    if (result && result.values) addMission(result.values);
+  }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
 }
 
 // The picked mission's own details, from Missions or the header.
@@ -3689,18 +3553,6 @@ function openMissionSheet() {
 function todayMissionDate() {
   const now = new Date();
   return pad2(now.getDate()) + ' ' + MONTHS[now.getMonth()] + ' ' + String(now.getFullYear()).slice(-2);
-}
-
-function saveNewMission() {
-  const number = $('#nm-number');
-  const value = String(number ? number.value : '').trim().toUpperCase();
-  if (!value) {
-    if (number) { number.classList.add('invalid'); number.focus(); }
-    toast('Enter the mission number');
-    return;
-  }
-  const read = id => String(($('#nm-' + id) || {}).value || '').trim();
-  addMission({ number: value, symbol: read('symbol'), name: read('name'), date: read('date') });
 }
 
 // A new mission from the add-mission form (web sheet or native).
@@ -3762,9 +3614,9 @@ function selectInput(path, value, options, label) {
 
 /* Adding a sortie: what WMIRS shows on its Air Sortie Add/Edit page. Crew,
    frequencies and the search area carry over from the mission's last sortie. */
-/* The Add sortie form. A new sortie starts from the last one of the mission
-   (crew, frequencies, search area). The iPad app shows it as a native form
-   sheet; a browser as the web sheet. Copying a sortie needs no form. */
+/* The Add sortie form, a native form sheet. A new sortie starts from the last
+   one of the mission (crew, frequencies, search area). Copying a sortie needs
+   no form. */
 function openAddSortieSheet() {
   const mission = activeMission();
   if (!mission) { openNewMissionSheet(); return; }
@@ -3783,57 +3635,24 @@ function openAddSortieSheet() {
   const note = 'As in WMIRS. ' + (prev ? 'Crew, frequencies, nav aids and the search area are copied from ' + fromName + '.' : 'Crew, frequencies and the search area are set up on Brief.');
   const title = 'Add sortie';
   const sub = missionTitle(mission) + (mission.symbol ? ' / ' + mission.symbol : '');
-  if (NATIVE) {
-    const theme = state.settings.theme || 'auto';
-    Native.MissionLog.nativeForm({
-      title, subtitle: sub,
-      icon: 'list.bullet.clipboard',   // the Brief tab's clipboard
-      dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
-      saveLabel: 'Add',
-      note,
-      fields: [
-        { key: 'number', label: 'Sortie No.', placeholder: 'A0001', value: values.number, capitalize: 'characters', required: true, half: true },
-        { key: 'type', label: 'Sortie Type', kind: 'select', options: SORTIE_TYPES, value: values.type, placeholder: 'Select', half: true },
-        { key: 'tail', label: 'Tail No.', placeholder: 'N123CP', value: values.tail, capitalize: 'characters', half: true },
-        { key: 'callsign', label: 'Call Sign', placeholder: 'CAP1234', value: values.callsign, capitalize: 'characters', half: true },
-        { key: 'dep', label: 'Dep. Airport', placeholder: 'KBED', value: values.dep, capitalize: 'characters', half: true },
-        { key: 'dest', label: 'Dest. Airport', placeholder: 'KBED', value: values.dest, capitalize: 'characters', half: true }
-      ]
-    }).then(result => {
-      if (result && result.values) createSortie(mission, result.values);
-    }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
-    return;
-  }
-  const input = (id, value, placeholder) =>
-    `<input class="input" id="ns-${id}" autocapitalize="characters" placeholder="${esc(placeholder)}" value="${esc(value || '')}">`;
-  openSheet({
-    title,
-    sub,
-    body: `<div class="form-grid">
-      <label class="field"><span>Sortie No.</span>${input('number', values.number, 'A0001')}</label>
-      <label class="field"><span>Sortie Type</span>
-        <select class="input" id="ns-type">
-          <option value="">-- Select --</option>
-          ${SORTIE_TYPES.map(t => `<option ${values.type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}
-        </select></label>
-      <label class="field"><span>Tail No.</span>${input('tail', values.tail, 'N123CP')}</label>
-      <label class="field"><span>Call Sign</span>${input('callsign', values.callsign, 'CAP1234')}</label>
-      <label class="field"><span>Dep. Airport</span>${input('dep', values.dep, 'KBED')}</label>
-      <label class="field"><span>Dest. Airport</span>${input('dest', values.dest, 'KBED')}</label>
-    </div>
-    <p class="sheet-note">${esc(note)}</p>`,
-    footer: `<button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn primary" data-act="ns-save">Add sortie</button>`
-  });
-  const number = $('#ns-number');
-  if (number && !number.value) setTimeout(() => number.focus(), 60);
-}
-
-function saveAddSortie() {
-  const mission = activeMission();
-  if (!mission) return;
-  const read = id => String(($('#ns-' + id) || {}).value || '').trim();
-  createSortie(mission, { number: read('number'), type: read('type'), tail: read('tail'), callsign: read('callsign'), dep: read('dep'), dest: read('dest') });
+  const theme = state.settings.theme || 'auto';
+  Native.MissionLog.nativeForm({
+    title, subtitle: sub,
+    icon: 'list.bullet.clipboard',   // the Brief tab's clipboard
+    dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
+    saveLabel: 'Add',
+    note,
+    fields: [
+      { key: 'number', label: 'Sortie No.', placeholder: 'A0001', value: values.number, capitalize: 'characters', required: true, half: true },
+      { key: 'type', label: 'Sortie Type', kind: 'select', options: SORTIE_TYPES, value: values.type, placeholder: 'Select', half: true },
+      { key: 'tail', label: 'Tail No.', placeholder: 'N123CP', value: values.tail, capitalize: 'characters', half: true },
+      { key: 'callsign', label: 'Call Sign', placeholder: 'CAP1234', value: values.callsign, capitalize: 'characters', half: true },
+      { key: 'dep', label: 'Dep. Airport', placeholder: 'KBED', value: values.dep, capitalize: 'characters', half: true },
+      { key: 'dest', label: 'Dest. Airport', placeholder: 'KBED', value: values.dest, capitalize: 'characters', half: true }
+    ]
+  }).then(result => {
+    if (result && result.values) createSortie(mission, result.values);
+  }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
 }
 
 // A new sortie: from the mission's last one, or a duplicate of `source`.
@@ -4358,8 +4177,7 @@ function sarChoice(path, value, options) {
 
 /* ---------- ForeFlight search area import ---------- */
 
-/* iPadOS cannot offer a home-screen web app in another app's share sheet, so a
-   ForeFlight plan arrives as the FPL file it shares (Garmin flight plan XML),
+/* A ForeFlight plan arrives as the FPL file it shares (Garmin flight plan XML),
    picked from Files. The search area is taken as the box around the plan's
    search-pattern waypoints; the sheet shows which waypoints were used so a
    stray one can be switched off before the corners are filled in. */
@@ -4580,10 +4398,6 @@ const NOTE_QUICK = [
 ];
 let noteDictation = null;   // { start, text } while dictating
 
-function canDictate() {
-  return NATIVE || !!(window.SpeechRecognition || window.webkitSpeechRecognition);
-}
-
 function notesMetaText(text) {
   const lines = text ? text.split('\n').filter(l => l.trim()).length : 0;
   const words = text ? (text.match(/\S+/g) || []).length : 0;
@@ -4599,8 +4413,8 @@ function notesView(log) {
       </div>
       <div class="notes-tools">
         <button type="button" class="btn small" data-act="note-stamp" title="Insert the UTC time, CAP grid and position">${noteIcon('stamp')}Stamp</button>
-        ${canDictate() ? `<button type="button" class="btn small${noteDictation ? ' listening' : ''}" id="note-dictate" data-act="note-dictate" aria-pressed="${noteDictation ? 'true' : 'false'}">${noteIcon('mic')}<span>${noteDictation ? 'Stop' : 'Dictate'}</span></button>` : ''}
-        ${NATIVE ? `<button type="button" class="btn small" data-act="note-scan" title="Scan printed text with the camera">${noteIcon('scan')}Scan text</button>` : ''}
+        <button type="button" class="btn small${noteDictation ? ' listening' : ''}" id="note-dictate" data-act="note-dictate" aria-pressed="${noteDictation ? 'true' : 'false'}">${noteIcon('mic')}<span>${noteDictation ? 'Stop' : 'Dictate'}</span></button>
+        <button type="button" class="btn small" data-act="note-scan" title="Scan printed text with the camera">${noteIcon('scan')}Scan text</button>
         <span class="notes-sep" aria-hidden="true"></span>
         <div class="notes-quick" role="group" aria-label="Quick entries">
           ${NOTE_QUICK.map(([label], i) => `<button type="button" class="chip-btn" data-act="note-quick" data-index="${i}">${esc(label)}</button>`).join('')}
@@ -4673,35 +4487,19 @@ async function startNoteDictation() {
   const stamp = noteStamp();
   const spot = insertIntoNotes(stamp, { newLine: true });
   if (!spot) return;
-  noteDictation = { start: spot.end, text: '', web: null, stamp };
+  noteDictation = { start: spot.end, text: '', stamp };
   renderDictateButton();
-  if (NATIVE) {
-    try {
-      await Native.MissionLog.dictateStart();
-      toast('Listening · speak, then tap Stop');
-    } catch (err) {
-      console.warn('[dictation]', err);
-      const message = String(err && err.message || err);
-      stopNoteDictation();
-      const reason = dictationReason(message);
-      if (reason) dictationHelpSheet(reason);
-      else toast('Dictation · ' + message);
-    }
-    return;
+  try {
+    await Native.MissionLog.dictateStart();
+    toast('Listening · speak, then tap Stop');
+  } catch (err) {
+    console.warn('[dictation]', err);
+    const message = String(err && err.message || err);
+    stopNoteDictation();
+    const reason = dictationReason(message);
+    if (reason) dictationHelpSheet(reason);
+    else toast('Dictation · ' + message);
   }
-  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const rec = new Rec();
-  rec.lang = 'en-US';
-  rec.continuous = true;
-  rec.interimResults = true;
-  rec.onresult = e => {
-    const text = Array.from(e.results).map(r => r[0].transcript).join(' ').replace(/\s+/g, ' ').trim();
-    dictationText(text, false);
-  };
-  rec.onerror = e => { toast('Dictation stopped · ' + (e.error || 'no microphone')); stopNoteDictation(); };
-  rec.onend = () => stopNoteDictation();
-  noteDictation.web = rec;
-  rec.start();
 }
 
 function stopNoteDictation() {
@@ -4715,8 +4513,7 @@ function stopNoteDictation() {
     area.value = cut + area.value.slice(d.start);
     area.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  if (NATIVE) Native.MissionLog.dictateStop().catch(() => {});
-  else if (d.web) { try { d.web.onend = null; d.web.stop(); } catch (_) { /* ignore */ } }
+  Native.MissionLog.dictateStop().catch(() => {});
   renderDictateButton();
   updateNotesMeta();
 }
@@ -4729,21 +4526,19 @@ function renderDictateButton() {
   btn.querySelector('span').textContent = noteDictation ? 'Stop' : 'Dictate';
 }
 
-if (NATIVE) {
-  Native.MissionLog.addListener('dictation', data => {
-    if (data.error) {
-      console.warn('[dictation]', data.error);
-      stopNoteDictation();
-      // something to switch on: say what and where; anything else, the reason
-      const reason = dictationReason(data.error);
-      if (reason) dictationHelpSheet(reason);
-      else toast('Dictation stopped · ' + data.error);
-      return;
-    }
-    if (data.text) dictationText(data.text, !!data.final);
-    else if (data.final) stopNoteDictation();
-  });
-}
+Native.MissionLog.addListener('dictation', data => {
+  if (data.error) {
+    console.warn('[dictation]', data.error);
+    stopNoteDictation();
+    // something to switch on: say what and where; anything else, the reason
+    const reason = dictationReason(data.error);
+    if (reason) dictationHelpSheet(reason);
+    else toast('Dictation stopped · ' + data.error);
+    return;
+  }
+  if (data.text) dictationText(data.text, !!data.final);
+  else if (data.final) stopNoteDictation();
+});
 
 /* When the iPad will not let Mission Log listen, say what to switch on and
    where. Apple lets an app open only its own page in Settings: that page has
@@ -4815,31 +4610,18 @@ const sketchIcon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="current
    page takes the shape of the screen, and its tools sit in a row of the
    header, because in the app the PencilKit canvas lies over the page and
    would hide anything placed on it. */
-const MAP_PENS = [['#d81b60', 'Magenta pen'], ['#17222e', 'Black pen'], ['#0a47c2', 'Blue pen']];
 
 function sketchToolsHTML(log) {
   const { page, index, count } = currentSketchPage(log);
   const bg = page.bg === 'image' ? '' : page.bg;
   const mapPage = isMapSketchPage(page);
-  const penTools = mapPage && !NATIVE
-    ? `<div class="sk-glass sk-pens" role="group" aria-label="Tool">
-        <button type="button" class="sk-btn sk-hand${mapSketchTool === 'pan' ? ' on' : ''}" data-act="sketch-pan" aria-label="Move the map" title="Move the map (the Pencil still draws)">${sketchIcon('hand')}</button>
-        ${MAP_PENS.map(([c, label]) => `<button type="button" class="swatch${mapSketchTool === 'pen' && mapSketchColor === c ? ' active' : ''}" style="background:${c}" data-act="pen" data-color="${c}" aria-label="${label}" title="${label}"></button>`).join('')}
-        <button type="button" class="swatch eraser${mapSketchTool === 'eraser' ? ' active' : ''}" data-act="eraser" aria-label="Eraser" title="Eraser">⌫</button>
-      </div>`
-    : NATIVE ? '' : `<div class="sk-glass sk-pens" role="group" aria-label="Pen">
-        <button type="button" class="swatch active" data-act="pen" data-color="#17222e" aria-label="Black pen" title="Black pen"></button>
-        <button type="button" class="swatch red" data-act="pen" data-color="#b3261e" aria-label="Red pen" title="Red pen"></button>
-        <button type="button" class="swatch eraser" data-act="eraser" aria-label="Eraser" title="Eraser">⌫</button>
-      </div>`;
   return `<div class="sk-row">
       <div class="seg sk-glass sk-bgs" role="group" aria-label="Background">
         ${SKETCH_BACKGROUNDS.map(([key, label]) => `<button type="button" data-act="sketch-bg" data-value="${key}" class="${bg === key ? 'active' : ''}">${label}</button>`).join('')}
       </div>
-      ${penTools}
       <div class="sk-glass">
         <button type="button" class="sk-btn" data-act="undo-sketch" aria-label="Undo" title="Undo">${sketchIcon('undo')}</button>
-        ${NATIVE ? `<button type="button" class="sk-btn" data-act="redo-sketch" aria-label="Redo" title="Redo">${sketchIcon('redo')}</button>` : ''}
+        <button type="button" class="sk-btn" data-act="redo-sketch" aria-label="Redo" title="Redo">${sketchIcon('redo')}</button>
         <button type="button" class="sk-btn" data-act="clear-sketch" aria-label="Clear the drawing" title="Clear the drawing">${sketchIcon('clear')}</button>
       </div>
       <span class="sk-spacer"></span>
@@ -4871,11 +4653,7 @@ function sketchView(log) {
   const { w, h } = sketchSize(page);
   if (isMapSketchPage(page)) {
     return `<div class="sketch-shell" id="sketch-card">
-        <div class="sketch-map${mapSketchTool === 'pan' ? '' : ' drawing'}" id="sketch-map" aria-label="Map page ${index + 1}"></div>
-        ${NATIVE ? '' : `<div class="sk-mapzoom">
-          <button type="button" class="fly-round" data-act="sketch-zoom" data-step="1" aria-label="Zoom in">${flyIcon('plus')}</button>
-          <button type="button" class="fly-round" data-act="sketch-zoom" data-step="-1" aria-label="Zoom out">${flyIcon('minus')}</button>
-        </div>`}
+        <div class="sketch-map" id="sketch-map" aria-label="Map page ${index + 1}"></div>
       </div>`;
   }
   return `<div class="sketch-shell" id="sketch-card">
@@ -4908,7 +4686,6 @@ function updateOutputs() {
   set('#meter-hobbs-total', totals.hobbs == null ? '—' : fmtDecimal(totals.hobbs, 1));
 
   $$('[data-coord]').forEach(input => updateCoordHelp(input));
-  updateToolbarState();
 }
 
 function updateCoordHelp(input) {
@@ -4920,16 +4697,6 @@ function updateCoordHelp(input) {
   const info = coordHelpText(input.value, input.dataset.coord === 'lat');
   help.textContent = info.text;
   help.classList.toggle('error', info.error);
-}
-
-function updateToolbarState() {
-  if (!sketchCtl) return;
-  const mode = sketchCtl.mode();
-  $$('.swatch[data-act="pen"]').forEach(btn => {
-    btn.classList.toggle('active', !mode.eraser && btn.dataset.color === mode.color);
-  });
-  const eraser = $('.swatch[data-act="eraser"]');
-  if (eraser) eraser.classList.toggle('active', mode.eraser);
 }
 
 function autoGrow(el) {
@@ -5058,16 +4825,10 @@ async function renderChartImage(view, W, H, layer) {
 
 /* ---------- map pages: drawing on a live map ----------
    A Sectional, Topo or Terrain page is the live chart, panned and zoomed like
-   Fly's, with the drawing kept as lines on the map itself (latitude and
-   longitude), so it moves and scales with the chart and stays where it was
-   drawn. The Apple Pencil always draws; a finger moves the map with the hand
-   tool, and draws with a pen picked. Two fingers pinch to zoom. The page's
-   picture (for the PDF) is the view on screen, redrawn after each change.
-   Grid and plain pages stay paper. Ink drawn on a map page before 1.33.0
-   keeps that page as a picture. */
-let mapSketch = null;            // the open map page: { map, page, layer, strokes }
-let mapSketchTool = 'pan';       // pan, pen, eraser (what a finger does)
-let mapSketchColor = '#d81b60';
+   Fly's, with PencilKit over it following the map. Lines drawn on the map in
+   a browser before the app went native (page.strokes) are shown under the
+   PencilKit ink. Ink drawn on a map page before 1.33.0 keeps that page as a
+   picture. */
 
 // A page on the zoomable canvas: every page except an older fixed-size one
 // already drawn on (picture ink, or PencilKit ink without a map region). Its
@@ -5161,228 +4922,10 @@ function strokeWeight(stroke, zoom) {
   return Math.min(60, Math.max(1, stroke.w * Math.pow(2, zoom - stroke.z)));
 }
 
-function closeMapSketch() {
-  const ms = mapSketch;
-  if (!ms) return;
-  mapSketch = null;
-  clearTimeout(ms.snapTimer);
-  ms.map.remove();
-}
 
-function setupMapSketch(page) {
-  const el = $('#sketch-map');
-  if (!el || !window.L) return;
-  closeMapSketch();
-  if (NATIVE) hideNativeSketch();
-  const log = activeLog();
-  const { w, h } = sketchSize(page);
-  const start = page.map || (() => {
-    const view = sketchMapView(log, w, h, page.bg);
-    return view ? { lat: view.lat, lon: view.lon, zoom: view.zoom } : { lat: 39.5, lon: -98.35, zoom: 5 };
-  })();
-  const map = L.map(el, { zoomControl: false, attributionControl: !!CHART_LAYERS[page.bg], minZoom: 5, maxZoom: 15, zoomSnap: 1, tap: false })
-    .setView([start.lat, start.lon], start.zoom);
-  // keep where it opened, so changing the background redraws the same view
-  if (!page.map) page.map = { lat: start.lat, lon: start.lon, zoom: start.zoom };
-  const tiles = sketchBaseLayer(map, page);
-  // the search area and the ForeFlight plan, for bearings
-  sketchMapOverlays(map, page, log);
-  sketchAviation(map, page);
-  const renderer = L.canvas({ padding: 0.5 });
-  const group = L.layerGroup().addTo(map);
-  const ms = mapSketch = { map, page, tiles, group, renderer, lines: [], undo: [], snapTimer: null };
-  // an empty map page takes the screen's shape, so its picture matches the view
-  const room = el.getBoundingClientRect();
-  if (!page.strokes.length && room.width > 100 && room.height > 100) {
-    page.w = 1000;
-    page.h = Math.min(2400, Math.max(300, Math.round(1000 * room.height / room.width)));
-  }
-
-  function draw() {
-    group.clearLayers();
-    const zoom = map.getZoom();
-    ms.lines = page.strokes.map(stroke => L.polyline(stroke.p, {
-      color: stroke.c, weight: strokeWeight(stroke, zoom), lineCap: 'round', lineJoin: 'round', renderer, interactive: false
-    }).addTo(group));
-  }
-  draw();
-  map.on('zoomend', () => {
-    const zoom = map.getZoom();
-    ms.lines.forEach((line, i) => line.setStyle({ weight: strokeWeight(page.strokes[i], zoom) }));
-  });
-  map.on('moveend', () => {
-    const c = map.getCenter();
-    page.map = { lat: c.lat, lon: c.lng, zoom: map.getZoom() };
-    saveQuiet();
-    scheduleSnapshot();
-  });
-
-  function useTool(tool) {
-    mapSketchTool = tool;
-    el.classList.toggle('drawing', tool !== 'pan');
-    renderTopbarTools();
-  }
-
-  function remember() {
-    ms.undo.push(JSON.stringify(page.strokes));
-    if (ms.undo.length > 30) ms.undo.shift();
-  }
-  function changed() {
-    save();
-    scheduleSnapshot();
-  }
-  function scheduleSnapshot() {
-    clearTimeout(ms.snapTimer);
-    ms.snapTimer = setTimeout(() => snapshotMapSketch(ms).catch(() => {}), 1500);
-  }
-
-  // Drawing: a pen always; a finger or mouse unless the hand tool is on.
-  let penSeen = false;
-  let stroke = null;     // { pointerId, data, line } while a line is drawn
-  let erasing = null;    // pointerId while erasing
-  const latlng = event => {
-    const r = el.getBoundingClientRect();
-    return map.containerPointToLatLng([event.clientX - r.left, event.clientY - r.top]);
-  };
-  const eraseAt = event => {
-    const r = el.getBoundingClientRect();
-    const at = L.point(event.clientX - r.left, event.clientY - r.top);
-    const before = page.strokes.length;
-    page.strokes = page.strokes.filter(s => !s.p.some(q => map.latLngToContainerPoint(q).distanceTo(at) < 18));
-    if (page.strokes.length !== before) draw();
-  };
-  el.addEventListener('pointerdown', event => {
-    if (event.target.closest('.leaflet-control')) return;
-    const pen = event.pointerType === 'pen';
-    if (pen) penSeen = true;
-    const fingerDraws = mapSketchTool !== 'pan' && !(event.pointerType === 'touch' && penSeen);
-    if (!pen && !fingerDraws) return;            // the map pans and zooms
-    if (stroke || erasing != null) return;      // one line at a time
-    event.preventDefault();
-    event.stopPropagation();
-    map.dragging.disable();
-    try { el.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
-    remember();
-    const tool = pen && mapSketchTool === 'pan' ? 'pen' : mapSketchTool;
-    if (tool === 'eraser') {
-      erasing = event.pointerId;
-      eraseAt(event);
-      return;
-    }
-    const at = latlng(event);
-    const data = { c: mapSketchColor, w: pen && event.pressure > 0 ? 2 + event.pressure * 5 : 4, z: map.getZoom(), p: [[at.lat, at.lng]] };
-    const line = L.polyline([at], { color: data.c, weight: data.w, lineCap: 'round', lineJoin: 'round', renderer, interactive: false }).addTo(group);
-    stroke = { pointerId: event.pointerId, data, line };
-  }, true);
-  el.addEventListener('pointermove', event => {
-    if (erasing === event.pointerId) { event.stopPropagation(); eraseAt(event); return; }
-    if (!stroke || event.pointerId !== stroke.pointerId) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const samples = event.getCoalescedEvents ? event.getCoalescedEvents() : [];
-    (samples.length ? samples : [event]).forEach(sample => {
-      const at = latlng(sample);
-      stroke.data.p.push([at.lat, at.lng]);
-      stroke.line.addLatLng(at);
-    });
-  }, true);
-  const end = event => {
-    if (erasing === event.pointerId) {
-      erasing = null;
-      map.dragging.enable();
-      changed();
-      return;
-    }
-    if (!stroke || event.pointerId !== stroke.pointerId) return;
-    event.stopPropagation();
-    const done = stroke.data;
-    stroke = null;
-    map.dragging.enable();
-    page.strokes.push(normalizeStrokes([done])[0]);
-    draw();
-    changed();
-  };
-  el.addEventListener('pointerup', end, true);
-  el.addEventListener('pointercancel', end, true);
-
-  sketchCtl = {
-    map: true,
-    mode() { return { color: mapSketchColor, eraser: mapSketchTool === 'eraser' }; },
-    setColor(c) { mapSketchColor = c; useTool('pen'); },
-    setEraser() { useTool('eraser'); },
-    setPan() { useTool('pan'); },
-    undo() {
-      if (!ms.undo.length) return;
-      page.strokes = JSON.parse(ms.undo.pop());
-      draw();
-      changed();
-    },
-    redo() {},
-    clear() {
-      remember();
-      page.strokes = [];
-      draw();
-      changed();
-    },
-    flush() {
-      if (ms.snapTimer) { clearTimeout(ms.snapTimer); snapshotMapSketch(ms).catch(() => {}); }
-    },
-    zoom(step) { if (step > 0) map.zoomIn(); else map.zoomOut(); }
-  };
-  setTimeout(() => { if (mapSketch === ms) map.invalidateSize(); }, 60);
-  if (!page.image) scheduleSnapshot();
-}
 
 // The page's picture for the PDF: exactly the view on screen (the chart at the
 // map's zoom, the search area and the lines), scaled to the page.
-async function snapshotMapSketch(ms) {
-  const { map, page } = ms;
-  ms.snapTimer = null;
-  const { w: W, h: H } = sketchSize(page);
-  const size = map.getSize();
-  const sw = Math.round(size.x);
-  const sh = Math.round(size.y);
-  const c = map.getCenter();
-  const zoom = map.getZoom();
-  const log = activeLog();
-  const corners = SAR_CORNERS.map(([key]) => [parseLat(log.sar.corners[key].lat), parseLon(log.sar.corners[key].lon)])
-    .filter(([a, b]) => a != null && b != null);
-  const box = corners.length >= 2 ? {
-    north: Math.max(...corners.map(q => q[0])), south: Math.min(...corners.map(q => q[0])),
-    east: Math.max(...corners.map(q => q[1])), west: Math.min(...corners.map(q => q[1]))
-  } : null;
-  const view = { lat: c.lat, lon: c.lng, zoom, box };
-  const img = await loadImg(await renderSketchBackground(view, sw, sh, page.bg));
-  if (!img || mapSketch !== ms) return;   // the page closed while the chart loaded
-  const screen = document.createElement('canvas');
-  screen.width = sw;
-  screen.height = sh;
-  const ctx = screen.getContext('2d');
-  ctx.drawImage(img, 0, 0);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  page.strokes.forEach(stroke => {
-    const pts = stroke.p.map(q => map.latLngToContainerPoint(q));
-    ctx.strokeStyle = stroke.c;
-    ctx.lineWidth = strokeWeight(stroke, zoom);
-    ctx.beginPath();
-    pts.forEach((pt, i) => { if (i) ctx.lineTo(pt.x, pt.y); else ctx.moveTo(pt.x, pt.y); });
-    if (pts.length === 1) ctx.lineTo(pts[0].x + 0.1, pts[0].y);
-    ctx.stroke();
-  });
-  const out = document.createElement('canvas');
-  out.width = W;
-  out.height = H;
-  const octx = out.getContext('2d');
-  octx.fillStyle = '#e8edf1';
-  octx.fillRect(0, 0, W, H);
-  // the screen's view, filling the page (the page has the screen's shape)
-  const scale = Math.max(W / sw, H / sh);
-  octx.drawImage(screen, (W - sw * scale) / 2, (H - sh * scale) / 2, sw * scale, sh * scale);
-  page.image = out.toDataURL('image/jpeg', 0.85);
-  page.map = { lat: c.lat, lon: c.lng, zoom };
-  save();
-}
 
 /* ---------- map pages in the iPad app: PencilKit over the live map ----------
    The PencilKit canvas is the page's region of the map: Web Mercator pixels
@@ -5419,14 +4962,12 @@ function mapToViewport(region, lat, lon, zoom, width, height) {
 
 let nativeMapSketch = null;   // { map, page, region } while a map page shows in the app
 
-if (NATIVE) {
-  Native.MissionLog.addListener('sketchViewport', v => {
-    const nm = nativeMapSketch;
-    if (!nm || v.pageId !== nm.page.id || !nm.map.getContainer().isConnected) return;
-    const at = viewportToMap(nm.region, v);
-    try { nm.map.setView([at.lat, at.lon], at.zoom, { animate: false }); } catch (err) { console.warn('[sketch] map follow', err); }
-  });
-}
+Native.MissionLog.addListener('sketchViewport', v => {
+  const nm = nativeMapSketch;
+  if (!nm || v.pageId !== nm.page.id || !nm.map.getContainer().isConnected) return;
+  const at = viewportToMap(nm.region, v);
+  try { nm.map.setView([at.lat, at.lon], at.zoom, { animate: false }); } catch (err) { console.warn('[sketch] map follow', err); }
+});
 
 // Drop the map, and everything that could still reach it after a redraw.
 function closeNativeMapSketch() {
@@ -5441,7 +4982,6 @@ function setupNativeMapSketch(page) {
   const el = $('#sketch-map');
   if (!el || !window.L) return;
   closeNativeMapSketch();
-  closeMapSketch();
   const log = activeLog();
   const room = el.getBoundingClientRect();
   if (!page.pk && !page.strokes.length && room.width > 100 && room.height > 100) {
@@ -5493,9 +5033,6 @@ function setupNativeMapSketch(page) {
   sketchCtl = {
     native: true,
     map: true,
-    mode() { return { color: '', eraser: false }; },
-    setColor() {},
-    setEraser() {},
     undo() { Native.MissionLog.sketchUndo().catch(() => {}); },
     redo() { Native.MissionLog.sketchRedo().catch(() => {}); },
     clear() {
@@ -5625,11 +5162,9 @@ async function applyNativeSketch(data) {
   save();
 }
 
-if (NATIVE) {
-  Native.MissionLog.addListener('sketchChanged', data => {
-    (data.mode === 'map' ? applyNativeMapSketch(data) : applyNativeSketch(data)).catch(err => console.warn('sketch', err));
-  });
-}
+Native.MissionLog.addListener('sketchChanged', data => {
+  (data.mode === 'map' ? applyNativeMapSketch(data) : applyNativeSketch(data)).catch(err => console.warn('sketch', err));
+});
 
 function hideNativeSketch() {
   if (!nativeSketchOn) return;
@@ -5668,9 +5203,6 @@ function setupNativeSketch(page, W, H) {
   }
   sketchCtl = {
     native: true,
-    mode() { return { color: '', eraser: false }; },
-    setColor() {},
-    setEraser() {},
     undo() { Native.MissionLog.sketchUndo().catch(() => {}); },
     redo() { Native.MissionLog.sketchRedo().catch(() => {}); },
     async clear() {
@@ -5684,7 +5216,6 @@ function setupNativeSketch(page, W, H) {
     },
     flush() {}
   };
-  updateToolbarState();
 }
 
 /* The sketch pad (its own tab): two stacked canvases, the page's background under
@@ -5693,16 +5224,13 @@ function setupNativeSketch(page, W, H) {
 function setupSketch() {
   if ($('#sketch-map')) {
     const { page } = currentSketchPage(activeLog());
-    // in the app, PencilKit over the map; in a browser, lines drawn on the map
-    if (NATIVE) setupNativeMapSketch(page); else setupMapSketch(page);
+    setupNativeMapSketch(page);   // PencilKit over the map
     return;
   }
-  closeMapSketch();
-  if (NATIVE) closeNativeMapSketch();
-  if (mapSketchTool !== 'pan' && !$('#sketch')) mapSketchTool = 'pan';   // back to moving next time
+  closeNativeMapSketch();
   const canvas = $('#sketch');
   const bgCanvas = $('#sketch-bg');
-  if (!canvas || !bgCanvas) { sketchCtl = null; if (NATIVE) hideNativeSketch(); return; }
+  if (!canvas || !bgCanvas) { sketchCtl = null; hideNativeSketch(); return; }
   const ctx = canvas.getContext('2d');
   const bctx = bgCanvas.getContext('2d');
   const W = canvas.width;
@@ -5722,182 +5250,9 @@ function setupSketch() {
       return;
     }
   }
-  if (NATIVE) {
-    // PencilKit draws; the web canvases only show the page until it is up
-    paintSketchBackground(bctx, page, W, H);
-    setupNativeSketch(page, W, H);
-    return;
-  }
-
-  let color = (sketchCtl && sketchCtl.mode().color) || '#17222e';
-  let eraser = !!(sketchCtl && sketchCtl.mode().eraser);
-  let drawing = false;   // the pointer drawing the line, or false
-  let dirty = false;
-  let last = null;
-  let saveSketchTimer = null;
-  const undoStack = [];
-
-  function inkData() {
-    return dirty || page.ink ? canvas.toDataURL('image/png') : '';
-  }
-
-  // the background and the ink as one JPEG, for the PDF and printout
-  function flatten() {
-    const flat = document.createElement('canvas');
-    flat.width = W;
-    flat.height = H;
-    const fctx = flat.getContext('2d');
-    fctx.drawImage(bgCanvas, 0, 0);
-    fctx.drawImage(canvas, 0, 0);
-    return flat.toDataURL('image/jpeg', 0.82);
-  }
-
-  function loadInk(data) {
-    ctx.clearRect(0, 0, W, H);
-    if (!data) return;
-    const img = new Image();
-    img.onload = () => { ctx.clearRect(0, 0, W, H); ctx.drawImage(img, 0, 0, W, H); };
-    img.src = data;
-  }
-
-  function pointFrom(event) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (event.clientX - rect.left) * (W / rect.width),
-      y: (event.clientY - rect.top) * (H / rect.height),
-      // a pen's pressure thickens the line; a finger or mouse draws at the middle weight
-      w: eraser ? 36 : event.pointerType === 'pen' && event.pressure > 0 ? 1.6 + event.pressure * 6.4 : 5
-    };
-  }
-
-  // once a pen has drawn, a resting palm (touch) is ignored
-  let penSeen = false;
-  let lastMid = null;
-
-  function strokeStyle() {
-    ctx.globalCompositeOperation = eraser ? 'destination-out' : 'source-over';
-    ctx.strokeStyle = eraser ? '#000' : color;
-    ctx.lineWidth = eraser ? 36 : 5;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-  }
-
-  function persist() {
-    if (!dirty) return;
-    try {
-      page.ink = canvas.toDataURL('image/png');
-      page.image = flatten();
-      save();
-    } catch (err) {
-      console.warn('sketch save failed', err);
-    }
-  }
-
-  function scheduleSave() {
-    clearTimeout(saveSketchTimer);
-    saveSketchTimer = setTimeout(persist, 500);
-  }
-
-  canvas.addEventListener('pointerdown', event => {
-    if (event.button != null && event.button !== 0) return;
-    if (event.pointerType === 'pen') penSeen = true;
-    else if (event.pointerType === 'touch' && penSeen) return;
-    if (drawing !== false) return;   // a second finger does not start another line
-    event.preventDefault();
-    try { canvas.setPointerCapture(event.pointerId); } catch (_) { /* ignore */ }
-    try {
-      undoStack.push(inkData());
-      if (undoStack.length > 12) undoStack.shift();
-    } catch (_) { /* ignore */ }
-    dirty = true;
-    drawing = event.pointerId;
-    last = pointFrom(event);
-    lastMid = last;
-    strokeStyle();
-    ctx.lineWidth = last.w;
-    ctx.beginPath();
-    ctx.moveTo(last.x, last.y);
-    ctx.lineTo(last.x + 0.01, last.y + 0.01);
-    ctx.stroke();
-  });
-  canvas.addEventListener('pointermove', event => {
-    if (drawing === false || event.pointerId !== drawing) return;
-    event.preventDefault();
-    // every point the screen sampled, joined by curves through the midpoints
-    const samples = event.getCoalescedEvents ? event.getCoalescedEvents() : [];
-    (samples.length ? samples : [event]).forEach(sample => {
-      const p = pointFrom(sample);
-      const mid = { x: (last.x + p.x) / 2, y: (last.y + p.y) / 2 };
-      ctx.lineWidth = (last.w + p.w) / 2;
-      ctx.beginPath();
-      ctx.moveTo(lastMid.x, lastMid.y);
-      ctx.quadraticCurveTo(last.x, last.y, mid.x, mid.y);
-      ctx.stroke();
-      lastMid = mid;
-      last = p;
-    });
-  });
-  const up = event => {
-    if (drawing === false || event.pointerId !== drawing) return;
-    if (last && lastMid) {
-      ctx.beginPath();
-      ctx.moveTo(lastMid.x, lastMid.y);
-      ctx.lineTo(last.x, last.y);
-      ctx.stroke();
-    }
-    drawing = false;
-    last = null;
-    lastMid = null;
-    try { canvas.releasePointerCapture(event.pointerId); } catch (_) { /* ignore */ }
-    scheduleSave();
-  };
-  canvas.addEventListener('pointerup', up);
-  canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
-
-  loadInk(page.ink);
-  paintSketchBackground(bctx, page, W, H).then(() => {
-    // a background that just changed: refresh the page's printable image
-    if (page.reflatten) {
-      delete page.reflatten;
-      setTimeout(() => {
-        try { page.image = flatten(); save(); } catch (_) { /* ignore */ }
-      }, 120);
-    }
-  });
-
-  sketchCtl = {
-    redo() {},
-    mode() { return { color, eraser }; },
-    setColor(next) { color = next; eraser = false; updateToolbarState(); },
-    setEraser() { eraser = true; updateToolbarState(); },
-    undo() {
-      if (!undoStack.length) return;
-      clearTimeout(saveSketchTimer);
-      const data = undoStack.pop();
-      loadInk(data);
-      dirty = true;
-      setTimeout(() => {
-        page.ink = data;
-        page.image = data || CHART_LAYERS[page.bg] || page.bg === 'image' ? flatten() : '';
-        save();
-      }, 60);
-    },
-    clear() {
-      clearTimeout(saveSketchTimer);
-      ctx.clearRect(0, 0, W, H);
-      undoStack.length = 0;
-      dirty = false;
-      page.ink = '';
-      page.image = CHART_LAYERS[page.bg] || page.bg === 'image' ? flatten() : '';
-      save();
-    },
-    flush() {
-      clearTimeout(saveSketchTimer);
-      persist();
-    }
-  };
-  updateToolbarState();
+  // PencilKit draws; the web canvases only show the page until it is up
+  paintSketchBackground(bctx, page, W, H);
+  setupNativeSketch(page, W, H);
 }
 
 /* The background is a layer under the drawing: on a canvas page, switching
@@ -6072,7 +5427,8 @@ function openSheet(options) {
   </div>`;
   overlay.classList.add('show');
   document.documentElement.classList.add('sheet-open');
-  if (NATIVE) { nativeSketchVisible(false); nativeMissionsVisible(false); }
+  nativeSketchVisible(false);
+  nativeMissionsVisible(false);
 }
 
 function closeSheet() {
@@ -6081,8 +5437,8 @@ function closeSheet() {
   overlay.classList.remove('show');
   overlay.innerHTML = '';
   document.documentElement.classList.remove('sheet-open');
-  if (NATIVE && activeTab === 'sketch') nativeSketchVisible(true);
-  if (NATIVE && activeTab === 'logbook') nativeMissionsVisible(true);
+  if (activeTab === 'sketch') nativeSketchVisible(true);
+  if (activeTab === 'logbook') nativeMissionsVisible(true);
   const callback = sheetOnClose;
   sheetOnClose = null;
   if (typeof callback === 'function') callback();
@@ -6808,7 +6164,7 @@ function menuSheet() {
           </button>
           <button type="button" class="menu-item" data-act="help">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.7-1.5 1.2-1.5 2.5"/><path d="M12 17h.01"/></svg>
-            <span>Help &amp; install<span class="mi-sub">Add to home screen, offline use</span></span>
+            <span>Help<span class="mi-sub">In the air, after the sortie, privacy</span></span>
           </button>
           <button type="button" class="menu-item" data-act="terms">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h6"/></svg>
@@ -6830,8 +6186,6 @@ function menuSheet() {
 
 function settingsSheet() {
   const settings = state.settings;
-  const wakeSupported = NATIVE || 'wakeLock' in navigator;
-  const gpsSupported = geoAvailable();
 
   openSheet({
     title: 'Settings',
@@ -6854,21 +6208,21 @@ function settingsSheet() {
       </div>
 
       <div class="setting-row">
-        <div class="setting-label">Keep screen awake<small>${wakeSupported ? 'While the app is open' : 'Not supported in this browser'}</small></div>
-        <button type="button" class="toggle ${settings.keepAwake ? 'on' : ''}" data-act="toggle-wake" ${wakeSupported ? '' : 'disabled'}>
+        <div class="setting-label">Keep screen awake<small>While the app is open</small></div>
+        <button type="button" class="toggle ${settings.keepAwake ? 'on' : ''}" data-act="toggle-wake">
           <span class="tick">✓</span> ${settings.keepAwake ? 'On' : 'Off'}
         </button>
       </div>
 
       <div class="setting-row">
-        <div class="setting-label">Live GPS<small>${gpsSupported ? 'Shows GPS status in the header and starts entries at the current position' : 'Needs the installed app or an https page'}</small></div>
-        <button type="button" class="toggle ${settings.gpsLive ? 'on' : ''}" data-act="toggle-gps-live" ${gpsSupported ? '' : 'disabled'}>
+        <div class="setting-label">Live GPS<small>Shows GPS status in the header and starts entries at the current position</small></div>
+        <button type="button" class="toggle ${settings.gpsLive ? 'on' : ''}" data-act="toggle-gps-live">
           <span class="tick">✓</span> ${settings.gpsLive ? 'On' : 'Off'}
         </button>
       </div>
 
       <div class="setting-row">
-        <div class="setting-label">Record flight track<small>From Engine Start to Shut Down${NATIVE ? ', also in the background' : ', while this page is open'}</small></div>
+        <div class="setting-label">Record flight track<small>From Engine Start to Shut Down, also in the background</small></div>
         <button type="button" class="toggle ${settings.recordTrack ? 'on' : ''}" data-act="toggle-record-track">
           <span class="tick">✓</span> ${settings.recordTrack ? 'On' : 'Off'}
         </button>
@@ -6882,7 +6236,7 @@ function settingsSheet() {
       </div>
 
       <div class="sheet-note" style="margin-top:16px">
-        Stored on this iPad. Safari can clear website data after long periods of disuse — export a backup after each mission.
+        Stored on this iPad only. Deleting the app deletes them — export a backup after each mission.
       </div>
 
       <button type="button" class="btn danger wide" data-act="reset-all" style="margin-top:8px">Erase all logs on this device</button>
@@ -6894,20 +6248,8 @@ function settingsSheet() {
 
 function helpSheet() {
   openSheet({
-    title: 'Help & install',
+    title: 'Help',
     body: `
-      ${NATIVE ? '' : `      <div class="sheet-section">
-        <h3>Put it on the home screen</h3>
-        <p class="sheet-note" style="margin-top:0">
-          Open this page in <strong>Safari</strong> on the iPad, tap the Share button, then
-          <strong>Add to Home Screen</strong>. Launch it from that icon from then on. It opens full
-          screen and keeps working with no signal.
-        </p>
-        <p class="sheet-note">
-          The first load needs a connection so Safari can cache the app. After that, everything —
-          including the sketch pad — runs offline.
-        </p>
-      </div>`}
 
       <div class="sheet-section">
         <h3>In the air</h3>
@@ -6944,7 +6286,7 @@ function helpSheet() {
         <h3>After the sortie</h3>
         <p class="sheet-note" style="margin-top:0">
           Tap <strong>Print / Save PDF</strong>, then choose <strong>Save to Files</strong> or
-          <strong>Print</strong> in the share sheet. On a computer, the browser print dialog opens.
+          <strong>Print</strong> in the share sheet.
           That gives you a PDF of the log with notes, sketches, observations and signature.
           <strong>Export backup</strong> writes a .json copy of everything.
         </p>
@@ -6953,9 +6295,8 @@ function helpSheet() {
       <div class="sheet-section">
         <h3>Privacy</h3>
         <p class="sheet-note" style="margin-top:0">
-          There is no account and no server. Logs live in this browser's storage on this iPad. Nothing is
-          uploaded. Deleting the app's website data, or “Erase all logs”, removes them permanently — keep
-          backups.
+          There is no account and no server. Logs live in the app's storage on this iPad. Nothing is
+          uploaded. Deleting the app, or “Erase all logs”, removes them permanently — keep backups.
         </p>
       </div>
 
@@ -7288,43 +6629,19 @@ function exportName(extension) {
 }
 
 async function shareFile(filename, blob) {
-  if (NATIVE) {
-    // The app's web view has no Web Share or downloads: write the file to the
-    // app's cache folder and hand it to the iPad share sheet.
-    try {
-      const data = await blobToBase64(blob);
-      const written = await Native.Filesystem.writeFile({ path: filename, data, directory: 'CACHE' });
-      await Native.Share.share({ title: filename, files: [written.uri] });
-      return true;
-    } catch (err) {
-      if (/cancel/i.test(String((err && err.message) || err))) return false;
-      console.warn('native share failed', err);
-      toast('Could not open the share sheet');
-      return false;
-    }
-  }
+  // The app's web view has no Web Share or downloads: write the file to the
+  // app's cache folder and hand it to the iPad share sheet.
   try {
-    if (navigator.canShare && typeof File === 'function') {
-      const file = new File([blob], filename, { type: blob.type });
-      if (navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: filename });
-        return true;
-      }
-    }
+    const data = await blobToBase64(blob);
+    const written = await Native.Filesystem.writeFile({ path: filename, data, directory: 'CACHE' });
+    await Native.Share.share({ title: filename, files: [written.uri] });
+    return true;
   } catch (err) {
-    if (err && err.name === 'AbortError') return false;
-    console.warn('share failed, falling back to download', err);
+    if (/cancel/i.test(String((err && err.message) || err))) return false;
+    console.warn('native share failed', err);
+    toast('Could not open the share sheet');
+    return false;
   }
-
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 15000);
-  return true;
 }
 
 function exportJSON() {
@@ -7512,30 +6829,12 @@ function importJSON() {
 function printLog() {
   if (!needSortie()) return;
   closeSheet();
-
-  // iPadOS blocks window.print() inside a home-screen web app. On iOS (and
-  // any standalone PWA) build the PDF directly and hand it to the share sheet.
-  if (isIOSDevice() || isStandaloneApp()) {
-    exportPdf();
-    return;
-  }
-
-  buildPrint();
-  window.print();
+  exportPdf();   // the app's web view cannot print: the PDF goes to the share sheet
 }
 
 /* ---------- PDF export ---------- */
 
 
-function isStandaloneApp() {
-  return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
-    navigator.standalone === true;
-}
-
-function isIOSDevice() {
-  return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-}
 
 function pdfSafe(value) {
   return String(value == null ? '' : value)
@@ -8402,282 +7701,7 @@ function resetAll() {
    Print
    ========================================================================= */
 
-function buildPrint() {
-  const log = activeLog();
-  const totals = timeTotals(log);
 
-  const coordText = (latRaw, lonRaw) => {
-    const lat = parseLat(latRaw);
-    const lon = parseLon(lonRaw);
-    if (lat == null || lon == null) return '—';
-    return fmtCoord(lat, true) + ' / ' + fmtCoord(lon, false);
-  };
-
-  const cell = (label, value, extraClass) => `<div class="p-cell ${extraClass || ''}">
-    <div class="pl">${esc(label)}</div>
-    <div class="pv">${value ? esc(value) : '&nbsp;'}</div>
-  </div>`;
-
-  const crewPrint = crewForPrint(log);
-  const crewTable = `<table class="p-table p-crew">
-      <thead><tr><th class="c">Role</th><th>Name</th><th class="c">CAPID</th><th class="c">Role</th><th>Name</th><th class="c">CAPID</th></tr></thead>
-      <tbody>${Array.from({ length: Math.max(1, Math.ceil(crewPrint.length / 2)) }, (_, r) => '<tr>' +
-        [crewPrint[r * 2], crewPrint[r * 2 + 1]].map(m => m
-          ? `<td class="c"><b>${esc(m.role)}</b></td><td>${esc(m.name)}</td><td class="c mono">${esc(m.capid)}</td>`
-          : '<td></td><td></td><td></td>').join('') + '</tr>').join('')}</tbody>
-    </table>`;
-
-  const headerCells = [
-    cell('Mission / symbol', [missionOf(log).number, missionOf(log).symbol].filter(Boolean).join(' / ')),
-    cell('Sortie', log.sortie),
-    cell('Sortie type', log.sortieType),
-    cell('Tail No.', log.aircraft),
-    cell('Call sign', log.callsign),
-    cell('Dep. / Dest.', [log.depAirport, log.destAirport].filter(Boolean).join(' – ')),
-    cell('Sectional', log.sectional),
-    cell('Grid', log.grid),
-    cell('Altitude', log.altitude),
-    cell('Airspeed', log.airspeed),
-    cell('Entry point', coordText(log.entry.lat, log.entry.lon)),
-    cell('Exit point', coordText(log.exit.lat, log.exit.lon)),
-    cell('Main radio', log.radio.main),
-    cell('Guard radio', log.radio.guard),
-    cell('ATIS / AWOS', log.radio.atis),
-    cell('CTAF', log.radio.ctaf)
-  ].join('');
-
-  const timesRows = TIME_DEFS.map(def => {
-    const value = log.times[def.key] || {};
-    return `<tr>
-      <td class="lbl">${esc(def.label)}</td>
-      <td class="t">${value.time ? esc(value.time + 'Z') : ''}</td>
-      <td class="h">${value.hobbs ? esc(value.hobbs) : ''}</td>
-    </tr>`;
-  }).join('');
-
-  const entries = log.entries.slice();
-  const blankEntries = Math.max(0, 10 - entries.length);
-  const entryRows = entries.map(entry => `<tr>
-    <td class="c mono">${entry.time ? esc(entry.time + 'Z') : ''}</td>
-    <td class="c mono">${esc(entry.hobbs || '')}</td>
-    <td class="c mono">${esc(fmtCoord(parseLat(entry.lat), true) || '')}</td>
-    <td class="c mono">${esc(fmtCoord(parseLon(entry.lon), false) || '')}</td>
-    <td>${esc(entry.event || '')}</td>
-    <td class="remark">${esc(entry.note || '')}</td>
-  </tr>`).join('') +
-    Array.from({ length: blankEntries }, () => '<tr><td class="c">&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
-
-  const opsRows = log.ops.map((op, index) => `<tr>
-    <td class="c">${index + 1}</td>
-    <td class="c mono">${op.time ? esc(op.time + 'Z') : ''}</td>
-    <td class="c mono">${esc(op.hobbs || '')}</td>
-    <td>${esc(op.fuel || '')}</td>
-    <td class="c mono">${esc(op.altimeter || '')}</td>
-    <td class="c">${op.normal ? 'Normal' : 'Flagged'}</td>
-  </tr>`).join('') +
-    Array.from({ length: Math.max(0, 3 - log.ops.length) }, () => '<tr><td class="c">&nbsp;</td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
-
-  const obsList = log.observations.slice();
-  const obsBlocks = obsList.map((obs, index) => {
-    const photos = (obs.photos || []).map(photo => safeImage(photo.data)).filter(Boolean);
-    return `<div class="p-obs">
-      <div class="p-obs-head">
-        <b>Obs ${index + 1}</b>
-        <span>Time ${obs.time ? esc(obs.time + 'Z') : '________'}</span>
-        <span>Hobbs ${esc(obs.hobbs || '________')}</span>
-        <span>${esc(coordPair(obs.lat, obs.lon) || '________ N  ________ W')}</span>
-      </div>
-      <div class="p-obs-body">${esc(obs.text || '')}</div>
-      ${photos.length ? `<div class="p-obs-photos">${photos.map(src => `<img src="${src}" alt="">`).join('')}</div>` : ''}
-    </div>`;
-  }).join('') +
-    Array.from({ length: Math.max(0, Math.min(4, 4 - obsList.length)) }, (_, i) => `<div class="p-obs">
-      <div class="p-obs-head"><b>Obs ${obsList.length + i + 1}</b><span>Time ______Z</span><span>Hobbs ______</span><span>______ N  ______ W</span></div>
-      <div class="p-obs-body">&nbsp;</div>
-    </div>`).join('');
-
-  const signatureSource = safeImage(log.signoff.signature);
-  const signature = signatureSource
-    ? `<img src="${signatureSource}" alt="Signature">`
-    : '&nbsp;';
-  const sketchSources = log.sketches.filter(sketchHasContent).map(page => page.image);
-
-  const printDate = fmtDateZ(new Date());
-
-  $('#print').innerHTML = `
-    <section class="print-page">
-      <div class="p-head">
-        <div class="p-brand">
-          <div>
-            <div class="p-title">Observer Mission Log</div>
-            <div class="p-sub">Civil Air Patrol · sortie record</div>
-          </div>
-        </div>
-        <div class="p-head-right">
-          <div><b>Printed</b> ${esc(printDate)}</div>
-          <div><b>Entries</b> ${log.entries.length}</div>
-        </div>
-      </div>
-
-      <div class="p-meta">${headerCells}</div>
-      <div class="p-section" style="margin-top:0;margin-bottom:7pt"><div class="p-section-title">Crew</div>${crewTable}</div>
-
-      <div class="p-cols">
-        <div class="p-section" style="margin-top:0">
-          <div class="p-section-title">Times</div>
-          <table class="p-table p-times">
-            <thead><tr><th>Event</th><th class="c">Time (Z)</th><th class="c">Hobbs</th></tr></thead>
-            <tbody>${timesRows}</tbody>
-          </table>
-        </div>
-        <div class="p-section" style="margin-top:0">
-          <div class="p-section-title">Totals</div>
-          <div class="p-totals">
-            <div class="p-total"><div class="tl">Flight time</div><div class="tv">${fmtDuration(totals.flight)}</div></div>
-            <div class="p-total"><div class="tl">ATA − ATD</div><div class="tv">${fmtDuration(totals.engine)}</div></div>
-            <div class="p-total"><div class="tl">Total tach</div><div class="tv">${totals.tach == null ? '—' : fmtDecimal(totals.tach, 1)}</div></div>
-            <div class="p-total"><div class="tl">Hobbs used</div><div class="tv">${totals.hobbs == null ? '—' : fmtDecimal(totals.hobbs, 1)}</div></div>
-          </div>
-          <div class="p-note">Tach start ${esc(tachValues(log).start || '________')} · Tach end ${esc(tachValues(log).end || '________')}</div>
-        </div>
-      </div>
-
-      <div class="p-section">
-        <div class="p-section-title">Sortie log</div>
-        <table class="p-table">
-          <thead><tr>
-            <th style="width:9%">Time</th>
-            <th style="width:10%">Hobbs</th>
-            <th style="width:16%">Latitude N</th>
-            <th style="width:17%">Longitude W</th>
-            <th style="width:20%">Event</th>
-            <th>Remarks</th>
-          </tr></thead>
-          <tbody>${entryRows}</tbody>
-        </table>
-      </div>
-
-      <div class="p-section">
-        <div class="p-section-title">OPS status checks</div>
-        <table class="p-table">
-          <thead><tr><th class="c" style="width:5%">#</th><th class="c" style="width:11%">Time</th><th class="c" style="width:11%">Hobbs</th><th style="width:18%">Fuel</th><th class="c" style="width:14%">Altimeter</th><th style="width:14%">Status</th></tr></thead>
-          <tbody>${opsRows}</tbody>
-        </table>
-      </div>
-
-      <div class="p-footer">
-        <span>Observer Mission Log · ${esc(missionOf(log).number || 'Untitled mission')} · Sortie ${esc(log.sortie || '—')}</span>
-        <span>Sortie record</span>
-      </div>
-    </section>
-
-    <section class="print-page">
-      <div class="p-head">
-        <div class="p-brand">
-          <div>
-            <div class="p-title">Notes &amp; Observations</div>
-            <div class="p-sub">${esc(missionOf(log).number || 'Untitled mission')} · Sortie ${esc(log.sortie || '—')} · ${esc(log.aircraft || 'No tail')}</div>
-          </div>
-        </div>
-        <div class="p-head-right"><b>Printed</b> ${esc(printDate)}</div>
-      </div>
-
-      ${wmirsReport(log).length ? `<div class="p-section" style="margin-top:0">
-        <div class="p-section-title">WMIRS brief &amp; debrief</div>
-        <table class="p-table p-wmirs"><tbody>${wmirsReport(log).map(([label, value]) =>
-          `<tr><td class="lbl">${esc(label)}</td><td class="remark">${esc(value)}</td></tr>`).join('')}</tbody></table>
-      </div>` : ''}
-
-      <div class="p-section"${wmirsReport(log).length ? '' : ' style="margin-top:0"'}>
-        <div class="p-section-title">Notes / sketches</div>
-        <div class="p-notes-text">${esc(log.notes || '')}</div>
-        ${sketchSources.map((src, i) => `<div class="p-sketch"><img src="${src}" alt="Sketch page ${i + 1}"></div>`).join('')}
-      </div>
-
-      <div class="p-section">
-        <div class="p-section-title">Observations</div>
-        ${obsBlocks}
-      </div>
-
-      <div class="p-section">
-        <div class="p-section-title">Certification</div>
-        <div class="p-sign">
-          <div class="sig-block">
-            <div class="line">${signature}</div>
-            <div class="cap">Signature</div>
-          </div>
-          <div class="sig-block">
-            <div class="line">${log.signoff.name ? esc(log.signoff.name) : '&nbsp;'}</div>
-            <div class="cap">Printed name</div>
-          </div>
-          <div class="sig-block">
-            <div class="line">${log.signoff.capid ? esc(log.signoff.capid) : '&nbsp;'}</div>
-            <div class="cap">CAPID</div>
-          </div>
-          <div class="sig-block">
-            <div class="line">${log.signoff.dateTime ? esc(log.signoff.dateTime) : esc(fmtDateZ(new Date()))}</div>
-            <div class="cap">Date time (DDhhmmZ MMM YY)</div>
-          </div>
-        </div>
-      </div>
-
-      <div class="p-footer">
-        <span>Observer Mission Log · ${esc(missionOf(log).number || 'Untitled mission')} · Sortie ${esc(log.sortie || '—')}</span>
-        <span>Notes &amp; observations</span>
-      </div>
-    </section>
-    ${sarPrintPage(log, printDate)}
-  `;
-}
-
-function sarPrintPage(log, printDate) {
-  if (!sarHasData(log.sar)) return '';
-  const report = sarReport(log);
-  const td = value => `<td>${value ? esc(value) : '&nbsp;'}</td>`;
-  return `
-    <section class="print-page">
-      <div class="p-head">
-        <div class="p-brand">
-          <div>
-            <div class="p-title">SAR Results Worksheet</div>
-            <div class="p-sub">CAPF 104a · ${esc(missionOf(log).number || 'Untitled mission')} · Sortie ${esc(log.sortie || '—')}</div>
-          </div>
-        </div>
-        <div class="p-head-right"><div><b>Printed</b> ${esc(printDate)}</div></div>
-      </div>
-
-      <div class="p-meta two">${report.meta.map(([label, value]) => `<div class="p-cell wide">
-        <div class="pl">${esc(label)}</div>
-        <div class="pv">${value ? esc(value) : '&nbsp;'}</div>
-      </div>`).join('')}</div>
-
-      <div class="p-section">
-        <div class="p-section-title">Search area</div>
-        <table class="p-table">
-          <thead><tr><th style="width:26%">Corner</th><th>Latitude</th><th>Longitude</th></tr></thead>
-          <tbody>${report.corners.map(row => `<tr>${row.map(td).join('')}</tr>`).join('')}</tbody>
-        </table>
-      </div>
-
-      <div class="p-section">
-        <div class="p-section-title">Sortie search plan versus actual</div>
-        <table class="p-table">
-          <thead><tr><th style="width:26%">Variable</th><th>Planned</th><th>Actual</th></tr></thead>
-          <tbody>${report.rows.map(row => `<tr>${row.map(td).join('')}</tr>`).join('')}</tbody>
-        </table>
-      </div>
-
-      <div class="p-section">
-        <div class="p-section-title">Crew remarks &amp; notes</div>
-        <div class="p-notes-text">${esc(report.comments)}</div>
-      </div>
-
-      <div class="p-footer">
-        <span>Observer Mission Log · ${esc(missionOf(log).number || 'Untitled mission')} · Sortie ${esc(log.sortie || '—')}</span>
-        <span>SAR results worksheet</span>
-      </div>
-    </section>`;
-}
 
 /* =========================================================================
    Events
@@ -8688,20 +7712,6 @@ const actions = {
     const tab = el.dataset.tab;
     if (tab) switchTab(tab);
   },
-  'install-app': async () => {
-    if (!installPromptEvent) return;
-    const prompt = installPromptEvent;
-    installPromptEvent = null;
-    prompt.prompt();
-    try { await prompt.userChoice; } catch (_) { /* dismissed */ }
-    render();
-  },
-  'dismiss-install': () => {
-    state.settings.installDismissed = true;
-    save();
-    render();
-    toast('Find the steps later under Menu → Help & install');
-  },
   // the header's mission: its details, or Add Mission when none is picked
   'edit-mission': () => openMissionSheet(),
   'toggle-mission-closed': () => {
@@ -8711,9 +7721,6 @@ const actions = {
   'show-missions': () => switchTab('logbook'),
   'del-mission': () => deleteMission(),
   'new-mission': () => openNewMissionSheet(),
-  'nm-save': () => saveNewMission(),
-  'nm-today': () => { const d = $('#nm-date'); if (d) d.value = todayMissionDate(); },
-  'ns-save': () => saveAddSortie(),
   'dup-sortie': el => duplicateSortie(el.dataset.id),
   'goto-ops': () => {
     if (activeTab !== 'fly') switchTab('fly');
@@ -8764,7 +7771,7 @@ const actions = {
   },
   'note-dictate': () => { if (noteDictation) stopNoteDictation(); else startNoteDictation(); },
   'note-scan': () => scanIntoNotes(),
-  'dictation-settings': () => { if (NATIVE) Native.MissionLog.openSettings().catch(() => {}); },
+  'dictation-settings': () => { Native.MissionLog.openSettings().catch(() => {}); },
   'dictation-retry': () => { closeSheet(); if (activeTab === 'notes') startNoteDictation(); },
   'obs-pop-done': () => closeObsPop(false),
   'obs-pop-discard': () => {
@@ -9079,8 +8086,6 @@ const actions = {
     toast('Signature cleared');
   },
   'sketch-bg': el => setSketchBackground(el.dataset.value),
-  'sketch-pan': () => { if (sketchCtl && sketchCtl.setPan) sketchCtl.setPan(); },
-  'sketch-zoom': el => { if (sketchCtl && sketchCtl.zoom) sketchCtl.zoom(Number(el.dataset.step)); },
   'sketch-page': el => {
     const log = activeSortie();
     if (!log) return;
@@ -9139,12 +8144,6 @@ const actions = {
     $$('.pos-layers [data-act="chart-layer"]').forEach(b => b.classList.toggle('active', b.dataset.value === key));
     const note = $('#pos-note');
     if (note) note.textContent = chartNoteText(key);
-  },
-  'pen': el => {
-    if (sketchCtl) sketchCtl.setColor(el.dataset.color);
-  },
-  'eraser': () => {
-    if (sketchCtl) sketchCtl.setEraser();
   },
   'undo-sketch': () => {
     if (sketchCtl) sketchCtl.undo();
@@ -9557,53 +8556,6 @@ document.addEventListener('focusout', event => {
    App updates
    ========================================================================= */
 
-/* The service worker serves the cached build first and fetches a new one in
-   the background, so on its own a deploy only shows up on the launch after the
-   next one. Instead: look for a new build whenever the app comes to the
-   foreground, and once the new worker has taken over, reload into it — at once
-   if nothing is being edited, otherwise on the next return to the app or when
-   the user taps Reload. */
-let swRegistration = null;
-let updateReady = false;
-let lastUpdateCheck = 0;
-
-function checkForUpdate() {
-  if (!swRegistration || Date.now() - lastUpdateCheck < 60000) return;
-  lastUpdateCheck = Date.now();
-  swRegistration.update().catch(() => { /* offline: try again next time */ });
-}
-
-function isEditing() {
-  if ($('#overlay').classList.contains('show')) return true;
-  const el = document.activeElement;
-  return !!el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
-}
-
-async function reloadForUpdate() {
-  if (sketchCtl) sketchCtl.flush();
-  if (sigCtl) sigCtl.flush();
-  // Never reload over unsaved work: a log with photos can be too big for the
-  // localStorage mirror, so wait for the real write before leaving the page.
-  clearTimeout(saveTimer);
-  try {
-    if (!(await writeState())) return;
-  } catch (err) {
-    console.warn('save before update failed', err);
-    return;
-  }
-  mirrorState();
-  location.reload();
-}
-
-function applyUpdate() {
-  if (!updateReady) return;
-  if (isEditing()) {
-    toast('Update ready', 'Reload', reloadForUpdate);
-    return;
-  }
-  reloadForUpdate();
-}
-
 /* =========================================================================
    Boot
    ========================================================================= */
@@ -9640,10 +8592,8 @@ async function boot() {
       mirrorState();
       return;
     }
-    if (state.settings.keepAwake && !wakeLock) syncWakeLock();
+    if (state.settings.keepAwake) syncWakeLock();
     if (state.settings.gpsLive && gpsWatchId == null && gpsState !== 'denied') startGpsWatch();
-    if (updateReady) applyUpdate();
-    else checkForUpdate();
   });
   window.addEventListener('pagehide', mirrorState);
 
@@ -9656,24 +8606,6 @@ async function boot() {
 
   if (state.settings.gpsLive) startGpsWatch(); else renderGpsChip();
   setInterval(renderGpsChip, 5000);   // a fix that stops arriving turns to GPS lost
-
-  // The iPad app ships its files inside the app, so it has no service worker.
-  if (!NATIVE && 'serviceWorker' in navigator && location.protocol !== 'file:') {
-    // A controller at load means this is an update, not the first install.
-    const hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadController) return;
-      updateReady = true;
-      applyUpdate();
-    });
-    const register = () => {
-      navigator.serviceWorker.register('./sw.js')
-        .then(registration => { swRegistration = registration; })
-        .catch(err => console.warn('SW registration failed', err));
-    };
-    if (document.readyState === 'complete') register();
-    else window.addEventListener('load', register, { once: true });
-  }
 }
 
 boot();
