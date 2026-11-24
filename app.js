@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.40.1';
+const APP_VERSION = '1.40.2';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3695,7 +3695,7 @@ function sortieCardRowHTML(l, index) {
     (l.entries.length + l.observations.length) + ' logged', crew.join(', '),
     l.receivedFrom ? 'from ' + l.receivedFrom : ''].filter(Boolean).join(' · ');
   return `<button type="button" class="log-row sortie-row ${l.id === state.activeId ? 'active' : ''}" data-act="switch-log" data-id="${esc(l.id)}">
-    <span class="log-name">${esc(sortieLabel(l, index))} ${signed}</span>
+    <span class="log-name">${esc(sortieLabel(l, index))} ${signed}${l.id === state.activeId ? '<span class="sortie-current">Current</span>' : ''}</span>
     <span class="log-meta">${esc(meta)}</span>
   </button>`;
 }
@@ -3710,32 +3710,26 @@ function selectInput(path, value, options, label) {
 
 /* Adding a sortie: what WMIRS shows on its Air Sortie Add/Edit page. Crew,
    frequencies and the search area carry over from the mission's last sortie. */
-/* The sortie form, to add a sortie or to duplicate one. A new sortie starts
-   from the last one of the mission (crew, frequencies, search area); a
-   duplicate copies the whole brief of the one it is made from. The iPad app
-   shows it as a native form sheet; a browser as the web sheet. */
-let sortieFormSource = null;   // the sortie being duplicated, while the web sheet is open
-
-function openAddSortieSheet(source) {
+/* The Add sortie form. A new sortie starts from the last one of the mission
+   (crew, frequencies, search area). The iPad app shows it as a native form
+   sheet; a browser as the web sheet. Copying a sortie needs no form. */
+function openAddSortieSheet() {
   const mission = activeMission();
   if (!mission) { openNewMissionSheet(); return; }
   const sorties = missionSorties(mission.id);
-  const prev = source || sorties[sorties.length - 1];
-  const dup = !!source;
+  const prev = sorties[sorties.length - 1];
   const values = {
     number: nextSortieNumber(sorties),
     type: prev ? prev.sortieType : '',
     tail: prev ? prev.aircraft : '',
     callsign: prev ? prev.callsign : '',
-    // the next sortie leaves from where the last one landed; a duplicate flies the same legs
-    dep: prev ? (dup ? prev.depAirport : prev.destAirport) : '',
+    // the next sortie leaves from where the last one landed
+    dep: prev ? prev.destAirport : '',
     dest: prev ? prev.destAirport : ''
   };
   const fromName = prev ? sortieLabel(prev, sorties.indexOf(prev)) : '';
-  const note = dup
-    ? 'The brief, crew, aircraft, frequencies, nav aids and search area are copied from ' + fromName + '. Checkpoints, times, observations, notes and the debrief start empty.'
-    : 'As in WMIRS. ' + (prev ? 'Crew, frequencies, nav aids and the search area are copied from ' + fromName + '.' : 'Crew, frequencies and the search area are set up on Brief.');
-  const title = dup ? 'Copy sortie' : 'Add sortie';
+  const note = 'As in WMIRS. ' + (prev ? 'Crew, frequencies, nav aids and the search area are copied from ' + fromName + '.' : 'Crew, frequencies and the search area are set up on Brief.');
+  const title = 'Add sortie';
   const sub = missionTitle(mission) + (mission.symbol ? ' / ' + mission.symbol : '');
   if (NATIVE) {
     const theme = state.settings.theme || 'auto';
@@ -3743,7 +3737,7 @@ function openAddSortieSheet(source) {
       title, subtitle: sub,
       icon: 'list.bullet.clipboard',   // the Brief tab's clipboard
       dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
-      saveLabel: dup ? 'Copy' : 'Add',
+      saveLabel: 'Add',
       note,
       fields: [
         { key: 'number', label: 'Sortie No.', placeholder: 'A0001', value: values.number, capitalize: 'characters', required: true, half: true },
@@ -3754,11 +3748,10 @@ function openAddSortieSheet(source) {
         { key: 'dest', label: 'Dest. Airport', placeholder: 'KBED', value: values.dest, capitalize: 'characters', half: true }
       ]
     }).then(result => {
-      if (result && result.values) createSortie(mission, result.values, source || null);
+      if (result && result.values) createSortie(mission, result.values);
     }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
     return;
   }
-  sortieFormSource = source || null;
   const input = (id, value, placeholder) =>
     `<input class="input" id="ns-${id}" autocapitalize="characters" placeholder="${esc(placeholder)}" value="${esc(value || '')}">`;
   openSheet({
@@ -3778,8 +3771,7 @@ function openAddSortieSheet(source) {
     </div>
     <p class="sheet-note">${esc(note)}</p>`,
     footer: `<button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn primary" data-act="ns-save">${dup ? 'Copy sortie' : 'Add sortie'}</button>`,
-    onClose: () => { sortieFormSource = null; }
+      <button type="button" class="btn primary" data-act="ns-save">Add sortie</button>`
   });
   const number = $('#ns-number');
   if (number && !number.value) setTimeout(() => number.focus(), 60);
@@ -3789,9 +3781,7 @@ function saveAddSortie() {
   const mission = activeMission();
   if (!mission) return;
   const read = id => String(($('#ns-' + id) || {}).value || '').trim();
-  const source = sortieFormSource;
-  sortieFormSource = null;
-  createSortie(mission, { number: read('number'), type: read('type'), tail: read('tail'), callsign: read('callsign'), dep: read('dep'), dest: read('dest') }, source);
+  createSortie(mission, { number: read('number'), type: read('type'), tail: read('tail'), callsign: read('callsign'), dep: read('dep'), dest: read('dest') });
 }
 
 // A new sortie: from the mission's last one, or a duplicate of `source`.
@@ -3841,16 +3831,22 @@ function createSortie(mission, values, source) {
   if (!source && prev && (!log.aircraft || log.aircraft === prev.aircraft)) log.aircraftInfo = deepClone(prev.aircraftInfo);
   if (source && log.aircraft !== source.aircraft) log.aircraftInfo = blankLog(mission.id).aircraftInfo;
   state.logs.push(log);
-  state.activeId = log.id;
   closeSheet();
+  const label = sortieLabel(log, sorties.length);
+  if (source) {
+    // a copy is added beside the original; the open sortie and tab stay as they are
+    save();
+    render();
+    toast(label + ' added · a copy of ' + sortieLabel(source, sorties.indexOf(source)));
+    return log;
+  }
+  state.activeId = log.id;
   activeTab = 'plan';   // check the copied brief
   save();
   render();
   window.scrollTo(0, 0);
-  const label = sortieLabel(log, sorties.length);
-  toast(source
-    ? label + ' added · brief, crew and search area copied from ' + sortieLabel(source, sorties.indexOf(source))
-    : label + ' added' + (prev ? ' · crew and search area copied' : ' · set up its crew and search area'));
+  toast(label + ' added' + (prev ? ' · crew and search area copied' : ' · set up its crew and search area'));
+  return log;
 }
 
 // Copy a sortie within its mission (its brief, not what was flown): the one
@@ -3860,9 +3856,11 @@ function duplicateSortie(id) {
   if (!log) return;
   const mission = missionOf(log);
   if (mission.closed) { closeSheet(); toast('Mission closed · reopen it to add a sortie'); return; }
-  state.activeMissionId = mission.id;   // the copy goes into the sortie's own mission
-  closeSheet();
-  openAddSortieSheet(log);
+  createSortie(mission, {
+    number: nextSortieNumber(missionSorties(mission.id)),
+    type: log.sortieType, tail: log.aircraft, callsign: log.callsign,
+    dep: log.depAirport, dest: log.destAirport
+  }, log);
 }
 
 function opsCardHTML(log) {

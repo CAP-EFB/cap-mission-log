@@ -32,11 +32,12 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   area (corners, entry and exit points, ForeFlight FPL import), offline maps, the planned column of the
   SAR worksheet (CAPF 104a), frequencies (including Air/Ground, Air/Air, base, base telephone and required
   radio checks) and nav aids.
-- **Adding and copying** — in the iPad app, Add mission, Add sortie and Copy sortie are native form
-  sheets in the app's colours (a centred card the keyboard does not push around). Copy sortie (the Copy
-  button beside each sortie on Missions, on Brief, and in the header's sortie menu) copies the whole
-  brief, crew, aircraft, frequencies, nav aids and search area into a new sortie of the same mission with
-  the next number; checkpoints, times, observations, notes, sketches, the track and the debrief start empty.
+- **Adding and copying** — in the iPad app, Add mission and Add sortie are native form sheets in the app's
+  colours (a centred card the keyboard does not push around). Copy (beside each sortie on Missions, on
+  Brief, and in the header's sortie menu) adds a copy straight away, with the next number, without a
+  form and without leaving the page: the whole brief, crew, aircraft, frequencies, nav aids and search
+  area; checkpoints, times, observations, notes, sketches, the track and the debrief start empty. The open
+  sortie is tagged Current in every sortie list.
 - **Fly** — a moving map (Sectional, Topo or Terrain) between the header and the tab bar, following the
   aircraft, with the track, checkpoints, ForeFlight plan and search area on it. Over the map on dark glass:
   the position (grid, cell, accuracy) and OPS status top left; the checkpoint buttons and + Observation down the right (stamped

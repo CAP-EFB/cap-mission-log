@@ -2057,6 +2057,10 @@ html.page-full .toast.show { transform: translate(-50%, 0); }
 }
 .sortie-copy svg { width: 19px; height: 19px; }
 .sortie-copy:active { background: var(--blue-soft); }
+.sortie-current {
+  margin-left: 6px; padding: 1px 8px; border-radius: 999px;
+  background: var(--blue); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .03em;
+}
 .sortie-signed.flying { background: var(--blue-soft); color: var(--blue); }
 @media (max-width: 600px) { .mlist-body { padding-left: 14px; } }
 
