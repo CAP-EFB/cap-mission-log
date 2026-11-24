@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.40.2';
+const APP_VERSION = '1.40.3';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3485,6 +3485,11 @@ function closedBadge(mission) {
    The current mission (the one the other tabs are about) is marked. */
 let expandedMissionId;   // the mission opened in the list; starts as the current one
 
+// The one tag for "the mission or sortie the other tabs are about".
+function currentTag() {
+  return '<span class="current-tag">Current</span>';
+}
+
 function missionItemHTML(mission) {
   const sorties = missionSorties(mission.id);
   const missionHobbs = sorties.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
@@ -3498,10 +3503,9 @@ function missionItemHTML(mission) {
       <button type="button" class="mlist-head" data-act="mission-toggle" data-id="${esc(mission.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
         <svg class="mlist-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
         <span class="mlist-main">
-          <span class="mlist-num">${esc(missionTitle(mission))}</span>
+          <span class="mlist-num">${esc(missionTitle(mission))}${current ? currentTag() : ''}</span>
           <span class="mlist-meta">${esc(meta)}</span>
         </span>
-        ${current ? '<span class="mlist-current">Current</span>' : ''}
       </button>
       ${expanded ? `<div class="mlist-body">
         <div class="mlist-sub">Air sorties</div>
@@ -3695,7 +3699,7 @@ function sortieCardRowHTML(l, index) {
     (l.entries.length + l.observations.length) + ' logged', crew.join(', '),
     l.receivedFrom ? 'from ' + l.receivedFrom : ''].filter(Boolean).join(' · ');
   return `<button type="button" class="log-row sortie-row ${l.id === state.activeId ? 'active' : ''}" data-act="switch-log" data-id="${esc(l.id)}">
-    <span class="log-name">${esc(sortieLabel(l, index))} ${signed}${l.id === state.activeId ? '<span class="sortie-current">Current</span>' : ''}</span>
+    <span class="log-name">${esc(sortieLabel(l, index))} ${signed}${l.id === state.activeId ? currentTag() : ''}</span>
     <span class="log-meta">${esc(meta)}</span>
   </button>`;
 }
