@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.37.5';
+const APP_VERSION = '1.38.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3586,6 +3586,24 @@ function missionFieldsHTML(values, bind) {
 
 // Adding a mission: its WMIRS number (required), symbol, name, date and base.
 function openNewMissionSheet() {
+  // In the iPad app, a native form sheet: a centred card that iPadOS keeps
+  // clear of the keyboard, where the web sheet jumped as the keyboard rose.
+  if (NATIVE) {
+    Native.MissionLog.nativeForm({
+      title: 'Add Mission',
+      saveLabel: 'Add',
+      note: 'From WMIRS. Only the mission number is required; the rest can be added later.',
+      fields: [
+        { key: 'number', label: 'Mission No.', placeholder: '27-T-3852', capitalize: 'characters', required: true },
+        { key: 'symbol', label: 'Mission Symbol', placeholder: 'A31', capitalize: 'characters' },
+        { key: 'name', label: 'Mission Name', placeholder: 'As in WMIRS', capitalize: 'words' },
+        { key: 'date', label: 'Mission Date', kind: 'date', value: todayMissionDate() }
+      ]
+    }).then(result => {
+      if (result && result.values) addMission(result.values);
+    }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
+    return;
+  }
   openSheet({
     title: 'Add mission',
     sub: 'From WMIRS',
@@ -3630,11 +3648,18 @@ function saveNewMission() {
     return;
   }
   const read = id => String(($('#nm-' + id) || {}).value || '').trim();
+  addMission({ number: value, symbol: read('symbol'), name: read('name'), date: read('date') });
+}
+
+// A new mission from the add-mission form (web sheet or native).
+function addMission(values) {
+  const value = String(values.number || '').trim().toUpperCase();
+  if (!value) { toast('Enter the mission number'); return; }
   const mission = blankMission();
   mission.number = value;
-  mission.symbol = read('symbol').toUpperCase();
-  mission.name = read('name');
-  mission.date = read('date').toUpperCase();
+  mission.symbol = String(values.symbol || '').trim().toUpperCase();
+  mission.name = String(values.name || '').trim();
+  mission.date = String(values.date || '').trim().toUpperCase();
   state.missions.push(mission);
   state.activeMissionId = mission.id;
   state.activeId = '';

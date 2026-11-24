@@ -37,8 +37,41 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "dictateStart", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "dictateStop", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "scanText", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "openSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "nativeForm", returnType: CAPPluginReturnPromise)
     ]
+
+    /// A native form sheet: text fields and dates, with Cancel and a save
+    /// button that waits for the required fields. Resolves with the values
+    /// by key, or cancelled. On iPad it opens as a centred card that the
+    /// system keeps clear of the keyboard.
+    @objc func nativeForm(_ call: CAPPluginCall) {
+        let fields = (call.getArray("fields") as? [[String: Any]]) ?? []
+        let spec = NativeForm.Spec(
+            title: call.getString("title") ?? "",
+            saveLabel: call.getString("saveLabel") ?? "Save",
+            note: call.getString("note") ?? "",
+            fields: fields.map { f in
+                NativeForm.Field(
+                    key: f["key"] as? String ?? "",
+                    label: f["label"] as? String ?? "",
+                    placeholder: f["placeholder"] as? String ?? "",
+                    value: f["value"] as? String ?? "",
+                    kind: f["kind"] as? String ?? "text",
+                    capitalize: f["capitalize"] as? String ?? "sentences",
+                    required: f["required"] as? Bool ?? false)
+            })
+        DispatchQueue.main.async {
+            guard let presenter = self.bridge?.viewController else { call.reject("no view"); return }
+            let form = NativeForm(spec: spec) { values in
+                if let values = values { call.resolve(["values": values]) } else { call.resolve(["cancelled": true]) }
+            }
+            let nav = UINavigationController(rootViewController: form)
+            nav.modalPresentationStyle = .formSheet
+            nav.preferredContentSize = CGSize(width: 540, height: 420)
+            presenter.present(nav, animated: true)
+        }
+    }
 
     /// Opens Mission Log's page in the Settings app (microphone, speech
     /// recognition, camera, location). Apple lets an app open only its own page.
@@ -703,6 +736,143 @@ final class DocumentScan: NSObject, VNDocumentCameraViewControllerDelegate {
         controller.dismiss(animated: true)
         call.reject(error.localizedDescription)
         DocumentScan.current = nil
+    }
+}
+
+/// A grouped form: one row per field, the first text field focused.
+final class NativeForm: UITableViewController, UITextFieldDelegate {
+    struct Field { let key, label, placeholder, value, kind, capitalize: String; let required: Bool }
+    struct Spec { let title, saveLabel, note: String; let fields: [Field] }
+
+    private let spec: Spec
+    private let done: ([String: String]?) -> Void
+    private var finished = false
+    private var textFields: [String: UITextField] = [:]
+    private var datePickers: [String: UIDatePicker] = [:]
+
+    init(spec: Spec, done: @escaping ([String: String]?) -> Void) {
+        self.spec = spec
+        self.done = done
+        super.init(style: .insetGrouped)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // "24 NOV 26", as the mission date is written elsewhere in the app
+    private static let dateFormat: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "dd MMM yy"
+        return f
+    }()
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = spec.title
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
+        let save = UIBarButtonItem(title: spec.saveLabel, style: .done, target: self, action: #selector(saveTapped))
+        navigationItem.rightBarButtonItem = save
+        tableView.keyboardDismissMode = .interactive
+        updateSave()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if let first = spec.fields.first(where: { $0.kind == "text" }) { textFields[first.key]?.becomeFirstResponder() }
+    }
+
+    override func numberOfSections(in tableView: UITableView) -> Int { 1 }
+    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { spec.fields.count }
+    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { spec.note.isEmpty ? nil : spec.note }
+
+    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let field = spec.fields[indexPath.row]
+        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
+        cell.selectionStyle = .none
+        let label = UILabel()
+        label.text = field.label
+        label.font = .preferredFont(forTextStyle: .body)
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        let control: UIView
+        if field.kind == "date" {
+            let picker = datePickers[field.key] ?? UIDatePicker()
+            picker.datePickerMode = .date
+            picker.preferredDatePickerStyle = .compact
+            if let d = NativeForm.dateFormat.date(from: field.value.capitalized) { picker.date = d }
+            datePickers[field.key] = picker
+            control = picker
+        } else {
+            let text = textFields[field.key] ?? UITextField()
+            text.text = text.text?.isEmpty == false ? text.text : field.value
+            text.placeholder = field.placeholder
+            text.textAlignment = .right
+            text.clearButtonMode = .whileEditing
+            text.autocorrectionType = .no
+            text.autocapitalizationType = field.capitalize == "characters" ? .allCharacters : field.capitalize == "words" ? .words : field.capitalize == "none" ? .none : .sentences
+            text.returnKeyType = field.key == spec.fields.last(where: { $0.kind == "text" })?.key ? .done : .next
+            text.delegate = self
+            text.addTarget(self, action: #selector(changed), for: .editingChanged)
+            textFields[field.key] = text
+            control = text
+        }
+        let row = UIStackView(arrangedSubviews: [label, control])
+        row.axis = .horizontal
+        row.spacing = 12
+        row.alignment = .center
+        row.translatesAutoresizingMaskIntoConstraints = false
+        cell.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
+            row.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
+            row.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 8),
+            row.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -8),
+            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)
+        ])
+        return cell
+    }
+
+    @objc private func changed() { updateSave() }
+
+    private func updateSave() {
+        let ready = spec.fields.filter { $0.required && $0.kind == "text" }.allSatisfy {
+            !(textFields[$0.key]?.text ?? $0.value).trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        navigationItem.rightBarButtonItem?.isEnabled = ready
+    }
+
+    // Return moves to the next field; on the last one it saves.
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        let texts = spec.fields.filter { $0.kind == "text" }.compactMap { textFields[$0.key] }
+        if let i = texts.firstIndex(of: textField), i + 1 < texts.count { texts[i + 1].becomeFirstResponder() }
+        else if navigationItem.rightBarButtonItem?.isEnabled == true { saveTapped() }
+        return false
+    }
+
+    @objc private func cancel() { finish(nil) }
+
+    @objc private func saveTapped() {
+        var values: [String: String] = [:]
+        for field in spec.fields {
+            if field.kind == "date", let picker = datePickers[field.key] {
+                values[field.key] = NativeForm.dateFormat.string(from: picker.date).uppercased()
+            } else {
+                values[field.key] = (textFields[field.key]?.text ?? field.value).trimmingCharacters(in: .whitespaces)
+            }
+        }
+        finish(values)
+    }
+
+    private func finish(_ values: [String: String]?) {
+        guard !finished else { return }
+        finished = true
+        view.endEditing(true)
+        dismiss(animated: true) { self.done(values) }
+    }
+
+    // swiping the sheet away is a cancel
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        if !finished { finished = true; done(nil) }
     }
 }
 
