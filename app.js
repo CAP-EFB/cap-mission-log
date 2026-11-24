@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.42.0';
+const APP_VERSION = '1.43.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3386,32 +3386,32 @@ function missionsData() {
       return {
         id: mission.id,
         number: missionTitle(mission),
-        detail: [mission.name, mission.symbol, mission.date,
-          sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
-          missionHobbs ? fmtDecimal(missionHobbs, 1) + ' Hobbs' : ''].filter(Boolean).join(' · '),
+        name: mission.name || '',
+        symbol: mission.symbol || '',
+        date: mission.date || '',
+        hobbs: missionHobbs ? fmtDecimal(missionHobbs, 1) : '',
         closed: !!mission.closed,
         current: mission.id === state.activeMissionId,
-        sorties: sorties.map((l, i) => {
-          const crew = crewInOrder(l).map(m => m.name).filter(Boolean);
-          const times = l.times.engineStart.time
-            ? fmtZ(l.times.engineStart.time) + (l.times.shutDown.time ? '–' + fmtZ(l.times.shutDown.time) : ' →')
-            : 'not flown yet';
-          return {
-            id: l.id,
-            label: sortieLabel(l, i),
-            meta: [l.sortieType, (l.aircraft || 'no tail') + (l.callsign ? ' · ' + l.callsign : ''), times,
-              (l.entries.length + l.observations.length) + ' logged', crew.join(', ')].filter(Boolean).join(' · '),
-            status: sortieStatus(l),
-            current: l.id === state.activeId && mission.id === state.activeMissionId
-          };
-        })
+        sorties: sorties.map((l, i) => ({
+          id: l.id,
+          label: sortieLabel(l, i),
+          type: l.sortieType || '',
+          aircraft: [l.aircraft, l.callsign].filter(Boolean).join(' · '),
+          times: l.times.engineStart.time
+            ? fmtZ(l.times.engineStart.time) + (l.times.shutDown.time ? ' – ' + fmtZ(l.times.shutDown.time) : ' →')
+            : '',
+          logged: l.entries.length + l.observations.length,
+          crew: crewInOrder(l).map(m => m.name).filter(Boolean).join(', '),
+          status: sortieStatus(l),
+          current: l.id === state.activeId && mission.id === state.activeMissionId
+        }))
       };
     }),
     totals: [
-      { label: 'Missions', value: String(state.missions.length) },
-      { label: 'Sorties', value: String(state.logs.length) },
-      { label: 'Hobbs', value: fmtDecimal(hobbs, 1) || '0.0' },
-      { label: 'Tracked', value: Math.round(nm) + ' NM' }
+      { label: 'Missions', value: String(state.missions.length), icon: 'text.book.closed' },
+      { label: 'Sorties', value: String(state.logs.length), icon: 'airplane' },
+      { label: 'Hobbs', value: fmtDecimal(hobbs, 1) || '0.0', icon: 'clock' },
+      { label: 'Tracked', value: Math.round(nm) + ' NM', icon: 'point.topleft.down.to.point.bottomright.curvepath' }
     ]
   };
 }
@@ -8582,9 +8582,12 @@ async function boot() {
   // Re-check the theme when the system changes while set to Auto.
   if (window.matchMedia) {
     const query = window.matchMedia('(prefers-color-scheme: dark)');
-    const onChange = () => { if (state.settings.theme === 'auto') applyTheme(); };
-    if (query.addEventListener) query.addEventListener('change', onChange);
-    else if (query.addListener) query.addListener(onChange);
+    const onChange = () => {
+      if (state.settings.theme !== 'auto') return;
+      applyTheme();
+      if (nativeMissionsOn) showNativeMissions();   // the native list takes its colours from the page
+    };
+    query.addEventListener('change', onChange);
   }
 
   document.addEventListener('visibilitychange', () => {

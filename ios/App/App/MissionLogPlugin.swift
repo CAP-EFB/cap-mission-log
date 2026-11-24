@@ -1133,15 +1133,17 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
 
 struct MissionsData: Decodable {
     struct Sortie: Decodable, Identifiable, Hashable {
-        let id, label, meta, status: String
+        let id, label, type, aircraft, times, crew, status: String
+        let logged: Int
         let current: Bool
     }
     struct Mission: Decodable, Identifiable, Hashable {
-        let id, number, detail: String
+        let id, number, name, symbol, date, hobbs: String
         let closed, current: Bool
         let sorties: [Sortie]
+        var detail: String { [name, symbol, date].filter { !$0.isEmpty }.joined(separator: " · ") }
     }
-    struct Stat: Decodable, Hashable { let label, value: String }
+    struct Stat: Decodable, Hashable { let label, value, icon: String }
     let dark: Bool
     let missions: [Mission]
     let totals: [Stat]
@@ -1174,16 +1176,18 @@ final class MissionsModel: ObservableObject {
 
 /// The app's colours, as in the web theme and the native forms.
 private struct MissionsPalette {
-    let bg, card, text, muted, blue, blueSoft, green, greenSoft: Color
+    let bg, card, text, muted, line, blue, blueSoft, green, greenSoft, navy, navy2: Color
+    static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
+        Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255, opacity: a)
+    }
     static func of(_ dark: Bool) -> MissionsPalette {
-        func hex(_ v: UInt32, _ a: Double = 1) -> Color {
-            Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255, opacity: a)
-        }
-        return dark
-            ? MissionsPalette(bg: hex(0x0c1218), card: hex(0x18212b), text: hex(0xe8eef4), muted: hex(0x93a3b3),
-                              blue: hex(0x58adf6), blueSoft: hex(0x58adf6, 0.16), green: hex(0x5fd08a), greenSoft: hex(0x5fd08a, 0.16))
-            : MissionsPalette(bg: hex(0xdde2e8), card: .white, text: hex(0x17212b), muted: hex(0x5b6977),
-                              blue: hex(0x1270c0), blueSoft: hex(0x1270c0, 0.12), green: hex(0x1d8a4c), greenSoft: hex(0x1d8a4c, 0.12))
+        dark
+            ? MissionsPalette(bg: hex(0x0c1218), card: hex(0x161f29), text: hex(0xe8eef4), muted: hex(0x8d9cad), line: hex(0x263241),
+                              blue: hex(0x58adf6), blueSoft: hex(0x58adf6, 0.15), green: hex(0x5fd08a), greenSoft: hex(0x5fd08a, 0.15),
+                              navy: hex(0x15202c), navy2: hex(0x174a7c))
+            : MissionsPalette(bg: hex(0xe6eaef), card: .white, text: hex(0x17212b), muted: hex(0x5b6977), line: hex(0xd8dfe7),
+                              blue: hex(0x1270c0), blueSoft: hex(0x1270c0, 0.10), green: hex(0x1d8a4c), greenSoft: hex(0x1d8a4c, 0.11),
+                              navy: hex(0x1c2632), navy2: hex(0x1d5d9c))
     }
 }
 
@@ -1197,28 +1201,22 @@ struct MissionsScreen: View {
     private func matches(_ m: MissionsData.Mission) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         if q.isEmpty { return true }
-        return m.number.localizedCaseInsensitiveContains(q) || m.detail.localizedCaseInsensitiveContains(q)
-            || m.sorties.contains { $0.label.localizedCaseInsensitiveContains(q) || $0.meta.localizedCaseInsensitiveContains(q) }
+        let hay = [m.number, m.detail] + m.sorties.flatMap { [$0.label, $0.type, $0.aircraft, $0.crew] }
+        return hay.contains { $0.localizedCaseInsensitiveContains(q) }
     }
     private var open: [MissionsData.Mission] { model.data.missions.filter { !$0.closed && matches($0) } }
     private var closed: [MissionsData.Mission] { model.data.missions.filter { $0.closed && matches($0) } }
     private var current: MissionsData.Mission? { model.data.missions.first { $0.current } }
+    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack {
             List {
                 if model.data.missions.isEmpty {
-                    Section {
-                        VStack(spacing: 8) {
-                            Image(systemName: "text.book.closed").font(.system(size: 34)).foregroundStyle(c.blue)
-                            Text("No missions yet").font(.headline)
-                            Text("Add each mission from WMIRS, then its air sorties.").font(.subheadline).foregroundStyle(c.muted)
-                            Button { model.send("addMission", "") } label: { Label("Add mission", systemImage: "plus") }
-                                .buttonStyle(.borderedProminent).padding(.top, 6)
-                        }
-                        .frame(maxWidth: .infinity).padding(.vertical, 24)
-                    }
-                    .listRowBackground(c.card)
+                    emptyState
+                } else if !searching {
+                    if let m = current { hero(m) }
+                    statsRow
                 }
                 if !open.isEmpty {
                     Section { ForEach(open) { missionGroup($0) } } header: { header("Open", open.count) }
@@ -1226,32 +1224,24 @@ struct MissionsScreen: View {
                 if !closed.isEmpty {
                     Section { ForEach(closed) { missionGroup($0) } } header: { header("Closed", closed.count) }
                 }
-                if !query.isEmpty && open.isEmpty && closed.isEmpty && !model.data.missions.isEmpty {
-                    Section { Text("No mission or sortie matches “\(query)”.").foregroundStyle(c.muted) }
-                        .listRowBackground(c.card)
-                }
-                if !model.data.missions.isEmpty && query.isEmpty {
+                if searching && open.isEmpty && closed.isEmpty {
                     Section {
-                        HStack(spacing: 0) {
-                            ForEach(model.data.totals, id: \.self) { stat in
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(stat.label.uppercased()).font(.caption2.weight(.bold)).tracking(0.6).foregroundStyle(c.muted)
-                                    Text(stat.value).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(c.text)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    } header: { Text("Totals") } footer: {
-                        Text("Missions and their air sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.")
+                        Label("No mission or sortie matches “\(query)”", systemImage: "magnifyingglass")
+                            .foregroundStyle(c.muted)
                     }
                     .listRowBackground(c.card)
+                }
+                if !model.data.missions.isEmpty && !searching {
+                    Section {} footer: {
+                        Text("Missions and their air sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.")
+                            .frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
+                    }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
             .background(c.bg)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search missions and sorties")
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search missions, sorties, crew")
             .navigationTitle("Missions")
             .toolbarBackground(c.bg, for: .navigationBar)
             .toolbar {
@@ -1268,12 +1258,12 @@ struct MissionsScreen: View {
         .tint(c.blue)
         .overlay(alignment: .bottom) {
             if let text = model.toast {
-                Text(text)
+                Label(text, systemImage: "checkmark.circle.fill")
                     .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(.horizontal, 16).padding(.vertical, 11)
                     .background(.regularMaterial, in: Capsule())
-                    .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-                    .padding(.bottom, 18)
+                    .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+                    .padding(.bottom, 20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -1284,9 +1274,135 @@ struct MissionsScreen: View {
         }
     }
 
+    // MARK: pieces
+
+    private var emptyState: some View {
+        Section {
+            VStack(spacing: 12) {
+                ZStack {
+                    Circle().fill(c.blueSoft).frame(width: 84, height: 84)
+                    Image(systemName: "text.book.closed.fill").font(.system(size: 36)).foregroundStyle(c.blue)
+                }
+                Text("No missions yet").font(.title3.weight(.bold))
+                Text("Add each mission from WMIRS, then its air sorties.").font(.subheadline).foregroundStyle(c.muted)
+                Button { model.send("addMission", "") } label: {
+                    Label("Add mission", systemImage: "plus").font(.headline).padding(.horizontal, 8).padding(.vertical, 4)
+                }
+                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.top, 4)
+            }
+            .frame(maxWidth: .infinity).padding(.vertical, 36)
+        }
+        .listRowBackground(c.card)
+    }
+
+    /// The mission the other tabs are about, and the way back into its sortie.
+    private func hero(_ m: MissionsData.Mission) -> some View {
+        let sortie = m.sorties.first { $0.current } ?? m.sorties.last
+        return Section {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(m.closed ? "CURRENT MISSION · CLOSED" : "CURRENT MISSION")
+                            .font(.caption.weight(.heavy)).tracking(1.2).foregroundStyle(.white.opacity(0.65))
+                        Text(m.number).font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        if !m.name.isEmpty {
+                            Text(m.name).font(.headline).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                        }
+                    }
+                    Spacer()
+                    Button { model.send("missionDetails", m.id) } label: {
+                        Image(systemName: "ellipsis").font(.headline).foregroundStyle(.white)
+                            .frame(width: 38, height: 38).background(.white.opacity(0.14), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mission details")
+                }
+                HStack(spacing: 8) {
+                    if !m.symbol.isEmpty { chip(m.symbol, "number") }
+                    if !m.date.isEmpty { chip(m.date, "calendar") }
+                    chip("\(m.sorties.count) sortie\(m.sorties.count == 1 ? "" : "s")", "airplane")
+                    if !m.hobbs.isEmpty { chip(m.hobbs + " Hobbs", "clock") }
+                }
+                if let s = sortie {
+                    HStack(spacing: 12) {
+                        statusIcon(s.status, size: 40, onDark: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.label).font(.headline).foregroundStyle(.white)
+                            Text(sortieLine(s).isEmpty ? "Not flown yet" : sortieLine(s))
+                                .font(.subheadline).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Button { model.send("openSortie", s.id) } label: {
+                            HStack(spacing: 6) { Text("Open"); Image(systemName: "arrow.right") }
+                                .font(.headline).foregroundStyle(c.navy)
+                                .padding(.horizontal, 18).padding(.vertical, 10)
+                                .background(.white, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(12)
+                    .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                } else if !m.closed {
+                    Button { model.send("addSortie", m.id) } label: {
+                        Label("Add the first sortie", systemImage: "plus")
+                            .font(.headline).foregroundStyle(c.navy)
+                            .padding(.horizontal, 18).padding(.vertical, 10)
+                            .background(.white, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                ZStack(alignment: .bottomTrailing) {
+                    LinearGradient(colors: [c.navy, c.navy2], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "airplane").font(.system(size: 170, weight: .bold))
+                        .foregroundStyle(.white.opacity(0.05)).rotationEffect(.degrees(-30)).offset(x: 30, y: 40)
+                }
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .shadow(color: c.navy.opacity(0.25), radius: 14, y: 6)
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+
+    private func chip(_ text: String, _ icon: String) -> some View {
+        Label(text, systemImage: icon)
+            .font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.9))
+            .labelStyle(.titleAndIcon)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.white.opacity(0.13), in: Capsule())
+            .lineLimit(1)
+    }
+
+    private var statsRow: some View {
+        Section {
+            HStack(spacing: 10) {
+                ForEach(model.data.totals, id: \.self) { stat in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Image(systemName: stat.icon).font(.callout.weight(.semibold)).foregroundStyle(c.blue)
+                            .frame(width: 32, height: 32).background(c.blueSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(stat.value).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(c.text)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                            Text(stat.label).font(.caption.weight(.medium)).foregroundStyle(c.muted)
+                        }
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(c.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+            }
+        }
+        .listRowInsets(EdgeInsets())
+        .listRowBackground(Color.clear)
+    }
+
     private func header(_ title: String, _ count: Int) -> some View {
         HStack(spacing: 6) {
-            Text(title)
+            Text(title).font(.subheadline.weight(.bold)).textCase(nil).foregroundStyle(c.text)
             Text("\(count)").font(.caption.weight(.bold)).monospacedDigit()
                 .padding(.horizontal, 7).padding(.vertical, 1)
                 .background(Capsule().fill(c.blueSoft)).foregroundStyle(c.blue)
@@ -1299,17 +1415,27 @@ struct MissionsScreen: View {
             .background(Capsule().fill(c.blue)).foregroundStyle(.white)
     }
 
-    private func statusTag(_ status: String) -> some View {
-        let flying = status == "Flying"
-        return Text(status).font(.caption2.weight(.bold))
-            .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Capsule().fill(flying ? c.blueSoft : c.greenSoft))
-            .foregroundStyle(flying ? c.blue : c.green)
+    private func sortieLine(_ s: MissionsData.Sortie) -> String {
+        [s.type, s.aircraft, s.times].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    /// Flying, Signed, Closed or not flown yet, as an icon in a circle.
+    private func statusIcon(_ status: String, size: CGFloat, onDark: Bool = false) -> some View {
+        let (icon, fg, bg): (String, Color, Color) = {
+            switch status {
+            case "Flying": return ("airplane", .white, c.blue)
+            case "Signed": return ("checkmark.seal.fill", c.green, onDark ? .white.opacity(0.9) : c.greenSoft)
+            case "Closed": return ("lock.fill", onDark ? .white : c.muted, onDark ? .white.opacity(0.16) : c.line)
+            default: return ("airplane.departure", onDark ? .white : c.blue, onDark ? .white.opacity(0.16) : c.blueSoft)
+            }
+        }()
+        return Image(systemName: icon).font(.system(size: size * 0.42, weight: .semibold))
+            .foregroundStyle(fg).frame(width: size, height: size).background(bg, in: Circle())
     }
 
     private func expandedBinding(_ m: MissionsData.Mission) -> Binding<Bool> {
         Binding(
-            get: { model.expanded.contains(m.id) || !query.isEmpty },
+            get: { model.expanded.contains(m.id) || searching },
             set: { open in
                 if open {
                     model.expanded.insert(m.id)
@@ -1325,23 +1451,39 @@ struct MissionsScreen: View {
             ForEach(m.sorties) { sortieRow($0, in: m) }
             if !m.closed {
                 Button { model.send("addSortie", m.id) } label: {
-                    Label("Add sortie", systemImage: "plus.circle.fill").font(.body.weight(.semibold))
+                    HStack(spacing: 12) {
+                        Image(systemName: "plus").font(.system(size: 15, weight: .bold))
+                            .frame(width: 34, height: 34).background(c.blueSoft, in: Circle())
+                        Text("Add sortie").font(.body.weight(.semibold))
+                    }
                 }
                 .listRowBackground(c.card)
             } else if m.sorties.isEmpty {
                 Text("No sorties").foregroundStyle(c.muted).listRowBackground(c.card)
             }
         } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
-                    Text(m.number).font(.headline).foregroundStyle(c.text)
-                    if m.current { currentTag() }
+            HStack(spacing: 12) {
+                Image(systemName: m.closed ? "lock.fill" : "text.book.closed.fill")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(m.closed ? c.muted : (m.current ? .white : c.blue))
+                    .frame(width: 42, height: 42)
+                    .background(m.closed ? c.line : (m.current ? c.blue : c.blueSoft), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 8) {
+                        Text(m.number).font(.headline).foregroundStyle(c.text)
+                        if m.current { currentTag() }
+                    }
+                    Text(m.detail.isEmpty ? "No details yet" : m.detail)
+                        .font(.subheadline).foregroundStyle(c.muted).lineLimit(1)
                 }
-                if !m.detail.isEmpty {
-                    Text(m.detail).font(.subheadline).foregroundStyle(c.muted).lineLimit(1)
+                Spacer(minLength: 8)
+                HStack(spacing: 4) {
+                    Image(systemName: "airplane").font(.caption2.weight(.bold))
+                    Text("\(m.sorties.count)").font(.subheadline.weight(.semibold)).monospacedDigit()
                 }
+                .foregroundStyle(c.muted)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
             .contextMenu {
                 if !m.current {
                     Button { model.send("selectMission", m.id) } label: { Label("Make current", systemImage: "checkmark.circle") }
@@ -1361,19 +1503,30 @@ struct MissionsScreen: View {
 
     @ViewBuilder private func sortieRow(_ s: MissionsData.Sortie, in m: MissionsData.Mission) -> some View {
         Button { model.send("openSortie", s.id) } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 12) {
+                statusIcon(s.status, size: 34)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(s.label).font(.body.weight(.semibold)).foregroundStyle(c.text)
                         if s.current { currentTag() }
-                        if !s.status.isEmpty { statusTag(s.status) }
+                        if !s.status.isEmpty {
+                            Text(s.status).font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
+                                .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+                        }
                     }
-                    Text(s.meta).font(.footnote).foregroundStyle(c.muted).lineLimit(2)
+                    Text(sortieLine(s).isEmpty ? "Not flown yet" : sortieLine(s))
+                        .font(.subheadline).foregroundStyle(c.muted).lineLimit(1)
+                    let more = [s.logged > 0 ? "\(s.logged) logged" : "", s.crew].filter { !$0.isEmpty }.joined(separator: " · ")
+                    if !more.isEmpty {
+                        Text(more).font(.caption).foregroundStyle(c.muted.opacity(0.85)).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.6))
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
