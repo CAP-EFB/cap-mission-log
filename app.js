@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.38.1';
+const APP_VERSION = '1.38.2';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3593,7 +3593,7 @@ function openNewMissionSheet() {
     Native.MissionLog.nativeForm({
       title: 'Add mission',
       subtitle: 'From WMIRS',
-      icon: 'flag.fill',
+      icon: 'text.book.closed',   // the Mission tab's book
       dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
       saveLabel: 'Add',
       note: 'Only the mission number is required. The rest can be added later.',

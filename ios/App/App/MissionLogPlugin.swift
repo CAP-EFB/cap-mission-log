@@ -891,7 +891,7 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
         badge.backgroundColor = chrome
         badge.layer.cornerRadius = 12
         badge.translatesAutoresizingMaskIntoConstraints = false
-        let symbol = UIImageView(image: UIImage(systemName: spec.icon.isEmpty ? "flag.fill" : spec.icon))
+        let symbol = UIImageView(image: UIImage(systemName: spec.icon.isEmpty ? "text.book.closed" : spec.icon))
         symbol.tintColor = chromeActive
         symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
         symbol.translatesAutoresizingMaskIntoConstraints = false
