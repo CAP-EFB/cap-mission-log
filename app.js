@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.39.1';
+const APP_VERSION = '1.39.2';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3508,10 +3508,12 @@ function logbookView() {
     <section class="card">
       <div class="card-head">
         <div class="head-left"><h2>${active ? 'Other open missions' : 'Open missions'}</h2><span class="count-badge">${open.length}</span></div>
-        <button type="button" class="btn small primary" data-act="new-mission">+ Add mission</button>
       </div>
       ${open.length ? `<div class="log-list">${open.map(missionRowHTML).join('')}</div>`
         : `<div class="empty"><strong>${active ? 'No other open missions' : 'No open missions'}</strong>Add a mission from WMIRS with + Add mission.</div>`}
+      <div class="btn-row" style="margin-top:12px">
+        <button type="button" class="btn primary" data-act="new-mission">+ Add mission</button>
+      </div>
     </section>
     <section class="card">
       <div class="card-head">
