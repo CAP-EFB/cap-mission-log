@@ -1,5 +1,5 @@
 /* Mission Log service worker — cache-first so the app works with no signal. */
-const CACHE = 'observer-log-v1.39.2';
+const CACHE = 'observer-log-v1.40.0';
 
 const ASSETS = [
   './',

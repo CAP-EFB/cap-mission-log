@@ -12,9 +12,11 @@ It follows WMIRS: a **mission** (Mission No., Name and Symbol, e.g. 27-T-3852 / 
 sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie from brief to signature:
 **Brief → Fly → Notes → Debrief → Close**.
 
-- **Missions** — the first tab: the picked mission at the top with its sorties and + Add sortie, then the
-  other open missions, then Closed missions and totals (sorties, Hobbs, tracked distance). Closing a
-  mission moves it to Closed missions; tapping a closed mission brings it back up to look at or reopen. Tapping a mission picks it; tapping a sortie opens its Brief. The sortie name in the header switches between the mission's sorties and stays on the same tab. The +
+- **Missions** — the first tab, laid out like WMIRS: one Missions list with Open and Closed sections,
+  newest first. Tapping a mission makes it the current one (tagged Current) and opens it to its air
+  sorties, with + Add sortie, Mission details and Close/Reopen; tapping it again folds it away. A sortie
+  row shows Flying, Signed or Closed. Totals (missions, sorties, Hobbs, tracked distance) have their own
+  card. Tapping a sortie opens its Brief. The sortie name in the header switches between the mission's sorties and stays on the same tab. The +
   button adds a mission from WMIRS (number required; symbol, name and date optional). Mission
   details can close a mission once it is closed in WMIRS.
 - **Adding a sortie** — the WMIRS Air Sortie Add/Edit fields: Sortie No. (the next one is suggested),

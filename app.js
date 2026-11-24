@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.39.2';
+const APP_VERSION = '1.40.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3480,59 +3480,79 @@ function closedBadge(mission) {
 /* ---------- Missions tab ----------
    The first tab: the picked mission with its sorties, then every other mission
    on this iPad, newest first. Missions come from WMIRS; + adds one here. */
-function missionRowHTML(mission) {
+/* One mission in the list, as in WMIRS: its number, name and sorties at a
+   glance; the open one shows its air sorties and what can be done with it.
+   The current mission (the one the other tabs are about) is marked. */
+let expandedMissionId;   // the mission opened in the list; starts as the current one
+
+function missionItemHTML(mission) {
   const sorties = missionSorties(mission.id);
   const missionHobbs = sorties.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
+  const current = mission.id === state.activeMissionId;
+  const openId = expandedMissionId === undefined ? state.activeMissionId : expandedMissionId;
+  const expanded = mission.id === openId;
   const meta = [mission.name, mission.symbol, mission.date,
     sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
     missionHobbs ? fmtDecimal(missionHobbs, 1) + ' Hobbs' : ''].filter(Boolean).join(' · ');
-  return `<button type="button" class="log-row mission-row" data-act="open-mission" data-id="${esc(mission.id)}">
-    <span class="log-name">${esc(missionTitle(mission))}</span>
-    <span class="log-meta">${esc(meta)}</span>
-    <svg class="row-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  </button>`;
+  return `<div class="mlist-item${expanded ? ' open' : ''}${current ? ' current' : ''}">
+      <button type="button" class="mlist-head" data-act="mission-toggle" data-id="${esc(mission.id)}" aria-expanded="${expanded ? 'true' : 'false'}">
+        <svg class="mlist-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="mlist-main">
+          <span class="mlist-num">${esc(missionTitle(mission))}</span>
+          <span class="mlist-meta">${esc(meta)}</span>
+        </span>
+        ${current ? '<span class="mlist-current">Current</span>' : ''}
+      </button>
+      ${expanded ? `<div class="mlist-body">
+        <div class="mlist-sub">Air sorties</div>
+        ${sorties.length ? `<div class="log-list">${sorties.map(sortieCardRowHTML).join('')}</div>`
+          : '<p class="sheet-note" style="margin:0 0 10px">No sorties yet. Add each air sortie of this mission as it is in WMIRS.</p>'}
+        <div class="btn-row">
+          ${mission.closed ? '' : '<button type="button" class="btn primary" data-act="add-sortie">+ Add sortie</button>'}
+          <button type="button" class="btn" data-act="edit-mission">Mission details</button>
+          <button type="button" class="btn" data-act="toggle-mission-closed">${mission.closed ? 'Reopen mission' : 'Close mission'}</button>
+        </div>
+      </div>` : ''}
+    </div>`;
 }
 
-/* Missions: the picked mission on top, then the other open missions, then the
-   closed ones. Closing a mission moves it down to Closed missions; tapping a
-   closed mission brings it back up to look at or reopen. */
+/* Missions, as WMIRS lists them: one list of Open and Closed missions, newest
+   first. Tapping a mission makes it current and opens it to its air sorties;
+   tapping it again folds it away. Totals sit in their own card below. */
 function logbookView() {
-  const active = activeMission();
-  const others = missionsInOrder().filter(m => m !== active);
-  const open = others.filter(m => !m.closed);
-  const closed = others.filter(m => m.closed);
+  const all = missionsInOrder();
+  const open = all.filter(m => !m.closed);
+  const closed = all.filter(m => m.closed);
   const hobbs = state.logs.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
   const nm = state.logs.reduce((sum, l) => { const t = trackStats(l); return sum + (t ? t.nm : 0); }, 0);
+  const section = (label, list) => list.length ? `<div class="mlist-section">
+      <div class="mlist-label">${label} <span class="count-badge">${list.length}</span></div>
+      <div class="mlist">${list.map(missionItemHTML).join('')}</div>
+    </div>` : '';
   return `<div class="stack">
-    ${active ? activeMissionHTML(active) : ''}
     <section class="card">
       <div class="card-head">
-        <div class="head-left"><h2>${active ? 'Other open missions' : 'Open missions'}</h2><span class="count-badge">${open.length}</span></div>
-      </div>
-      ${open.length ? `<div class="log-list">${open.map(missionRowHTML).join('')}</div>`
-        : `<div class="empty"><strong>${active ? 'No other open missions' : 'No open missions'}</strong>Add a mission from WMIRS with + Add mission.</div>`}
-      <div class="btn-row" style="margin-top:12px">
+        <div class="head-left"><h2>Missions</h2></div>
         <button type="button" class="btn primary" data-act="new-mission">+ Add mission</button>
       </div>
+      ${all.length ? section('Open', open) + section('Closed', closed)
+        : '<div class="empty"><strong>No missions yet</strong>Add each mission from WMIRS with + Add mission, then its air sorties.</div>'}
     </section>
     <section class="card">
-      <div class="card-head">
-        <div class="head-left"><h2>Closed missions</h2><span class="count-badge">${closed.length}</span></div>
-      </div>
-      ${closed.length ? `<div class="log-list">${closed.map(missionRowHTML).join('')}</div>`
-        : '<div class="empty"><strong>No closed missions</strong>A mission moves here once you close it.</div>'}
-      <div class="totals" style="grid-template-columns:repeat(3,1fr)">
+      <div class="card-head"><div class="head-left"><h2>Totals</h2></div></div>
+      <div class="totals" style="grid-template-columns:repeat(4,1fr);margin-top:0">
+        <div class="total"><div class="tl">Missions</div><div class="tv">${state.missions.length}</div></div>
         <div class="total"><div class="tl">Sorties</div><div class="tv">${state.logs.length}</div></div>
         <div class="total"><div class="tl">Hobbs</div><div class="tv">${fmtDecimal(hobbs, 1) || '0.0'}</div></div>
         <div class="total"><div class="tl">Tracked</div><div class="tv">${Math.round(nm)} NM</div></div>
       </div>
-      <div class="sheet-note">Missions and their sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.</div>
+      <div class="sheet-note">Missions and their air sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.</div>
     </section>
   </div>`;
 }
 
-// Close or reopen a mission. Closing puts it away: it leaves the top of
-// Missions for Closed missions, and its sortie tabs close.
+// Close or reopen a mission. Closing puts it away: it moves to the Closed part
+// of the list, and its sortie tabs close.
 function setMissionClosed(mission, closed) {
   mission.closed = closed;
   mission.updatedAt = Date.now();
@@ -3544,31 +3564,10 @@ function setMissionClosed(mission, closed) {
   save();
   closeSheet();
   render();
-  toast('Mission ' + missionTitle(mission) + (closed ? ' closed · moved to Closed missions' : ' reopened'));
+  toast('Mission ' + missionTitle(mission) + (closed ? ' closed · moved to Closed' : ' reopened'));
 }
 
 // The picked mission, at the top of Missions: its sorties and the way to add one.
-function activeMissionHTML(mission) {
-  const sorties = missionSorties(mission.id);
-  const meta = [mission.symbol, mission.date].filter(Boolean).join(' · ');
-  return `<section class="card card-current active-mission">
-    <div class="card-head">
-      <div class="head-left"><h2>${mission.closed ? 'Closed mission' : 'Active mission'}</h2></div>
-      <button class="btn small" data-act="edit-mission">Mission details</button>
-    </div>
-    <div class="active-mission-title">
-      <span class="active-mission-number">${esc(missionTitle(mission))} ${closedBadge(mission)}</span>
-      ${mission.name ? `<span>${esc(mission.name)}</span>` : ''}
-      ${meta ? `<span class="muted">${esc(meta)}</span>` : ''}
-    </div>
-    ${sorties.length ? `<div class="log-list">${sorties.map(sortieCardRowHTML).join('')}</div>`
-      : '<p class="sheet-note" style="margin-top:4px">No sorties yet. Add each air sortie of this mission as it is in WMIRS.</p>'}
-    <div class="btn-row" style="margin-top:12px">
-      ${mission.closed ? '' : '<button class="btn primary" data-act="add-sortie">+ Add sortie</button>'}
-      <button class="btn" data-act="toggle-mission-closed">${mission.closed ? 'Reopen mission' : 'Close mission'}</button>
-    </div>
-  </section>`;
-}
 
 function missionFieldsHTML(values, bind) {
   const input = (key, opts) => bind
@@ -3682,8 +3681,10 @@ function sortieCardRowHTML(l, index) {
   const times = l.times.engineStart.time
     ? fmtZ(l.times.engineStart.time) + (l.times.shutDown.time ? '–' + fmtZ(l.times.shutDown.time) : ' →')
     : 'not flown yet';
+  const flying = l.times.engineStart.time && !l.times.shutDown.time;
   const signed = l.closed ? '<span class="sortie-signed">Closed</span>'
-    : l.signoff.signature ? '<span class="sortie-signed">Signed</span>' : '';
+    : l.signoff.signature ? '<span class="sortie-signed">Signed</span>'
+    : flying ? '<span class="sortie-signed flying">Flying</span>' : '';
   const meta = [l.sortieType, (l.aircraft || 'no tail') + (l.callsign ? ' · ' + l.callsign : ''), times,
     (l.entries.length + l.observations.length) + ' logged', crew.join(', '),
     l.receivedFrom ? 'from ' + l.receivedFrom : ''].filter(Boolean).join(' · ');
@@ -8647,13 +8648,23 @@ const actions = {
     if (mission) setMissionClosed(mission, !mission.closed);
   },
   'show-missions': () => switchTab('logbook'),
-  'open-mission': el => {
-    if (!missionById(el.dataset.id)) return;
-    const sorties = missionSorties(el.dataset.id);
-    state.activeMissionId = el.dataset.id;
-    state.activeId = sorties.length ? sorties[sorties.length - 1].id : '';
-    save();
-    switchTab('logbook');
+  'mission-toggle': el => {
+    const id = el.dataset.id;
+    if (!missionById(id)) return;
+    const openId = expandedMissionId === undefined ? state.activeMissionId : expandedMissionId;
+    if (id === openId && id === state.activeMissionId) {
+      expandedMissionId = null;
+      render();
+      return;
+    }
+    if (id !== state.activeMissionId) {
+      const sorties = missionSorties(id);
+      state.activeMissionId = id;
+      state.activeId = sorties.length ? sorties[sorties.length - 1].id : '';
+      save();
+    }
+    expandedMissionId = id;
+    render();
   },
   'del-mission': () => deleteMission(),
   'new-mission': () => openNewMissionSheet(),
