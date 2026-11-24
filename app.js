@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.38.0';
+const APP_VERSION = '1.38.1';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3589,10 +3589,14 @@ function openNewMissionSheet() {
   // In the iPad app, a native form sheet: a centred card that iPadOS keeps
   // clear of the keyboard, where the web sheet jumped as the keyboard rose.
   if (NATIVE) {
+    const theme = state.settings.theme || 'auto';
     Native.MissionLog.nativeForm({
-      title: 'Add Mission',
+      title: 'Add mission',
+      subtitle: 'From WMIRS',
+      icon: 'flag.fill',
+      dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
       saveLabel: 'Add',
-      note: 'From WMIRS. Only the mission number is required; the rest can be added later.',
+      note: 'Only the mission number is required. The rest can be added later.',
       fields: [
         { key: 'number', label: 'Mission No.', placeholder: '27-T-3852', capitalize: 'characters', required: true },
         { key: 'symbol', label: 'Mission Symbol', placeholder: 'A31', capitalize: 'characters' },

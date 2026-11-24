@@ -49,8 +49,11 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         let fields = (call.getArray("fields") as? [[String: Any]]) ?? []
         let spec = NativeForm.Spec(
             title: call.getString("title") ?? "",
+            subtitle: call.getString("subtitle") ?? "",
+            icon: call.getString("icon") ?? "",
             saveLabel: call.getString("saveLabel") ?? "Save",
             note: call.getString("note") ?? "",
+            dark: call.getBool("dark") ?? false,
             fields: fields.map { f in
                 NativeForm.Field(
                     key: f["key"] as? String ?? "",
@@ -68,7 +71,7 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
             }
             let nav = UINavigationController(rootViewController: form)
             nav.modalPresentationStyle = .formSheet
-            nav.preferredContentSize = CGSize(width: 540, height: 420)
+            nav.preferredContentSize = CGSize(width: 560, height: 440)
             presenter.present(nav, animated: true)
         }
     }
@@ -739,21 +742,42 @@ final class DocumentScan: NSObject, VNDocumentCameraViewControllerDelegate {
     }
 }
 
-/// A grouped form: one row per field, the first text field focused.
-final class NativeForm: UITableViewController, UITextFieldDelegate {
+/// Mission Log's own form sheet, in the app's colours: the navy header bar
+/// with a filled Add, a heading with an icon, and a white card of fields with
+/// small uppercase labels over rounded input boxes, as in the web forms.
+/// Light or dark follows the app's own theme setting.
+final class NativeForm: UIViewController, UITextFieldDelegate {
     struct Field { let key, label, placeholder, value, kind, capitalize: String; let required: Bool }
-    struct Spec { let title, saveLabel, note: String; let fields: [Field] }
+    struct Spec { let title, subtitle, icon, saveLabel, note: String; let dark: Bool; let fields: [Field] }
 
     private let spec: Spec
     private let done: ([String: String]?) -> Void
     private var finished = false
     private var textFields: [String: UITextField] = [:]
     private var datePickers: [String: UIDatePicker] = [:]
+    private let scroll = UIScrollView()
+    private var addButton: UIButton!
+
+    // the app's tokens (styles.css), light and dark
+    private struct Palette {
+        let bg, card, input, text, muted, line, lineStrong, blue, blueBtn: UIColor
+    }
+    private static func hex(_ v: UInt32) -> UIColor {
+        UIColor(red: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1)
+    }
+    private lazy var c: Palette = spec.dark
+        ? Palette(bg: Self.hex(0x0c1218), card: Self.hex(0x18212b), input: Self.hex(0x10181f), text: Self.hex(0xe8eef4),
+                  muted: Self.hex(0x93a3b3), line: Self.hex(0x2a3644), lineStrong: Self.hex(0x3d4c5c), blue: Self.hex(0x58adf6), blueBtn: Self.hex(0x1f7fd4))
+        : Palette(bg: Self.hex(0xdde2e8), card: .white, input: .white, text: Self.hex(0x17212b),
+                  muted: Self.hex(0x5b6977), line: Self.hex(0xd2d9e1), lineStrong: Self.hex(0xb1bdc9), blue: Self.hex(0x1270c0), blueBtn: Self.hex(0x1877cc))
+    private let chrome = NativeForm.hex(0x1c2632)
+    private let chromeActive = NativeForm.hex(0x4ea8f5)
 
     init(spec: Spec, done: @escaping ([String: String]?) -> Void) {
         self.spec = spec
         self.done = done
-        super.init(style: .insetGrouped)
+        super.init(nibName: nil, bundle: nil)
+        overrideUserInterfaceStyle = spec.dark ? .dark : .light
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
@@ -767,11 +791,93 @@ final class NativeForm: UITableViewController, UITextFieldDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = spec.title
+        view.backgroundColor = c.bg
+        // the heading below carries the title; the bar holds only Cancel and Add
+
+        // the header bar: the app's navy, white title, blue Cancel, a filled Add
+        let bar = UINavigationBarAppearance()
+        bar.configureWithOpaqueBackground()
+        bar.backgroundColor = chrome
+        bar.shadowColor = .clear
+        bar.titleTextAttributes = [.foregroundColor: UIColor.white, .font: UIFont.systemFont(ofSize: 17, weight: .semibold)]
+        navigationItem.standardAppearance = bar
+        navigationItem.scrollEdgeAppearance = bar
+        navigationItem.compactAppearance = bar
+        navigationController?.navigationBar.tintColor = chromeActive
+        navigationController?.overrideUserInterfaceStyle = .dark   // the bar is always navy
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
-        let save = UIBarButtonItem(title: spec.saveLabel, style: .done, target: self, action: #selector(saveTapped))
-        navigationItem.rightBarButtonItem = save
-        tableView.keyboardDismissMode = .interactive
+
+        var add = UIButton.Configuration.filled()
+        add.title = spec.saveLabel
+        add.baseBackgroundColor = c.blueBtn
+        add.baseForegroundColor = .white
+        add.cornerStyle = .capsule
+        add.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+        add.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+            var a = a; a.font = UIFont.systemFont(ofSize: 15, weight: .bold); return a
+        }
+        addButton = UIButton(configuration: add, primaryAction: UIAction { [weak self] _ in self?.saveTapped() })
+        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: addButton)
+
+        // the page: heading, card of fields, note
+        scroll.alwaysBounceVertical = true
+        scroll.keyboardDismissMode = .interactive
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        let page = UIStackView()
+        page.axis = .vertical
+        page.spacing = 14
+        page.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(page)
+        NSLayoutConstraint.activate([
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            page.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 20),
+            page.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -20),
+            page.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 20),
+            page.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24)
+        ])
+
+        page.addArrangedSubview(heading())
+        let card = UIStackView()
+        card.axis = .vertical
+        card.spacing = 16
+        card.isLayoutMarginsRelativeArrangement = true
+        card.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 18, leading: 18, bottom: 18, trailing: 18)
+        card.backgroundColor = c.card
+        card.layer.cornerRadius = 14
+        card.layer.borderWidth = 1
+        card.layer.borderColor = c.line.cgColor
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = spec.dark ? 0 : 0.06
+        card.layer.shadowRadius = 6
+        card.layer.shadowOffset = CGSize(width: 0, height: 2)
+        // two short fields side by side, longer ones on their own line
+        var pair: [UIView] = []
+        for field in spec.fields {
+            let view = fieldView(field)
+            let short = field.kind == "text" && field.capitalize == "characters"
+            if short {
+                pair.append(view)
+                if pair.count == 2 { card.addArrangedSubview(row(pair)); pair = [] }
+            } else {
+                if !pair.isEmpty { card.addArrangedSubview(row(pair)); pair = [] }
+                card.addArrangedSubview(view)
+            }
+        }
+        if !pair.isEmpty { card.addArrangedSubview(row(pair)) }
+        page.addArrangedSubview(card)
+
+        if !spec.note.isEmpty {
+            let note = UILabel()
+            note.text = spec.note
+            note.numberOfLines = 0
+            note.font = .systemFont(ofSize: 13)
+            note.textColor = c.muted
+            page.addArrangedSubview(note)
+        }
         updateSave()
     }
 
@@ -780,55 +886,105 @@ final class NativeForm: UITableViewController, UITextFieldDelegate {
         if let first = spec.fields.first(where: { $0.kind == "text" }) { textFields[first.key]?.becomeFirstResponder() }
     }
 
-    override func numberOfSections(in tableView: UITableView) -> Int { 1 }
-    override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { spec.fields.count }
-    override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? { spec.note.isEmpty ? nil : spec.note }
+    private func heading() -> UIView {
+        let badge = UIView()
+        badge.backgroundColor = chrome
+        badge.layer.cornerRadius = 12
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        let symbol = UIImageView(image: UIImage(systemName: spec.icon.isEmpty ? "flag.fill" : spec.icon))
+        symbol.tintColor = chromeActive
+        symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+        symbol.translatesAutoresizingMaskIntoConstraints = false
+        badge.addSubview(symbol)
+        NSLayoutConstraint.activate([
+            badge.widthAnchor.constraint(equalToConstant: 46), badge.heightAnchor.constraint(equalToConstant: 46),
+            symbol.centerXAnchor.constraint(equalTo: badge.centerXAnchor), symbol.centerYAnchor.constraint(equalTo: badge.centerYAnchor)
+        ])
+        let title = UILabel()
+        title.text = spec.title
+        title.font = .systemFont(ofSize: 22, weight: .bold)
+        title.textColor = c.text
+        let sub = UILabel()
+        sub.text = spec.subtitle
+        sub.font = .systemFont(ofSize: 14)
+        sub.textColor = c.muted
+        let words = UIStackView(arrangedSubviews: [title, sub])
+        words.axis = .vertical
+        words.spacing = 1
+        let row = UIStackView(arrangedSubviews: [badge, words])
+        row.spacing = 14
+        row.alignment = .center
+        return row
+    }
 
-    override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let field = spec.fields[indexPath.row]
-        let cell = UITableViewCell(style: .default, reuseIdentifier: nil)
-        cell.selectionStyle = .none
+    private func row(_ views: [UIView]) -> UIView {
+        let r = UIStackView(arrangedSubviews: views)
+        r.axis = .horizontal
+        r.spacing = 14
+        r.distribution = .fillEqually
+        r.alignment = .top
+        return r
+    }
+
+    // a small uppercase label above a rounded, bordered box, as in the app
+    private func fieldView(_ field: Field) -> UIView {
         let label = UILabel()
-        label.text = field.label
-        label.font = .preferredFont(forTextStyle: .body)
-        label.setContentHuggingPriority(.required, for: .horizontal)
-        label.widthAnchor.constraint(greaterThanOrEqualToConstant: 150).isActive = true
+        label.attributedText = NSAttributedString(string: field.label.uppercased(), attributes: [
+            .kern: 0.9, .font: UIFont.systemFont(ofSize: 11.5, weight: .bold), .foregroundColor: c.muted])
+        let box = UIView()
+        box.backgroundColor = c.input
+        box.layer.cornerRadius = 10
+        box.layer.borderWidth = 1
+        box.layer.borderColor = c.lineStrong.cgColor
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.heightAnchor.constraint(equalToConstant: 46).isActive = true
         let control: UIView
         if field.kind == "date" {
-            let picker = datePickers[field.key] ?? UIDatePicker()
+            let picker = UIDatePicker()
             picker.datePickerMode = .date
             picker.preferredDatePickerStyle = .compact
+            picker.tintColor = c.blue
+            picker.contentHorizontalAlignment = .leading
             if let d = NativeForm.dateFormat.date(from: field.value.capitalized) { picker.date = d }
             datePickers[field.key] = picker
             control = picker
         } else {
-            let text = textFields[field.key] ?? UITextField()
-            text.text = text.text?.isEmpty == false ? text.text : field.value
-            text.placeholder = field.placeholder
-            text.textAlignment = .right
+            let text = UITextField()
+            text.text = field.value
+            text.font = .systemFont(ofSize: 17)
+            text.textColor = c.text
+            text.tintColor = c.blue
+            text.attributedPlaceholder = NSAttributedString(string: field.placeholder, attributes: [.foregroundColor: c.muted.withAlphaComponent(0.7)])
             text.clearButtonMode = .whileEditing
             text.autocorrectionType = .no
+            text.spellCheckingType = .no
             text.autocapitalizationType = field.capitalize == "characters" ? .allCharacters : field.capitalize == "words" ? .words : field.capitalize == "none" ? .none : .sentences
-            text.returnKeyType = field.key == spec.fields.last(where: { $0.kind == "text" })?.key ? .done : .next
             text.delegate = self
             text.addTarget(self, action: #selector(changed), for: .editingChanged)
+            text.addTarget(self, action: #selector(focusChanged(_:)), for: [.editingDidBegin, .editingDidEnd])
             textFields[field.key] = text
             control = text
         }
-        let row = UIStackView(arrangedSubviews: [label, control])
-        row.axis = .horizontal
-        row.spacing = 12
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        cell.contentView.addSubview(row)
+        control.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(control)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: cell.contentView.layoutMarginsGuide.trailingAnchor),
-            row.topAnchor.constraint(equalTo: cell.contentView.topAnchor, constant: 8),
-            row.bottomAnchor.constraint(equalTo: cell.contentView.bottomAnchor, constant: -8),
-            row.heightAnchor.constraint(greaterThanOrEqualToConstant: 36)
+            control.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            control.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -8),
+            control.centerYAnchor.constraint(equalTo: box.centerYAnchor)
         ])
-        return cell
+        if field.kind != "date" { control.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8).isActive = true }
+        let stack = UIStackView(arrangedSubviews: [label, box])
+        stack.axis = .vertical
+        stack.spacing = 6
+        return stack
+    }
+
+    // the focused box takes the app's blue ring
+    @objc private func focusChanged(_ field: UITextField) {
+        guard let box = field.superview else { return }
+        let on = field.isFirstResponder
+        box.layer.borderColor = (on ? c.blue : c.lineStrong).cgColor
+        box.layer.borderWidth = on ? 2 : 1
     }
 
     @objc private func changed() { updateSave() }
@@ -837,20 +993,21 @@ final class NativeForm: UITableViewController, UITextFieldDelegate {
         let ready = spec.fields.filter { $0.required && $0.kind == "text" }.allSatisfy {
             !(textFields[$0.key]?.text ?? $0.value).trimmingCharacters(in: .whitespaces).isEmpty
         }
-        navigationItem.rightBarButtonItem?.isEnabled = ready
+        addButton?.isEnabled = ready
+        addButton?.alpha = ready ? 1 : 0.45
     }
 
     // Return moves to the next field; on the last one it saves.
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         let texts = spec.fields.filter { $0.kind == "text" }.compactMap { textFields[$0.key] }
         if let i = texts.firstIndex(of: textField), i + 1 < texts.count { texts[i + 1].becomeFirstResponder() }
-        else if navigationItem.rightBarButtonItem?.isEnabled == true { saveTapped() }
+        else if addButton.isEnabled { saveTapped() }
         return false
     }
 
     @objc private func cancel() { finish(nil) }
 
-    @objc private func saveTapped() {
+    private func saveTapped() {
         var values: [String: String] = [:]
         for field in spec.fields {
             if field.kind == "date", let picker = datePickers[field.key] {
