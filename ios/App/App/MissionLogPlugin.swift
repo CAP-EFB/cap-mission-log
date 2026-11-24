@@ -759,7 +759,8 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
     private var datePickers: [String: UIDatePicker] = [:]
     private var selectValues: [String: String] = [:]
     private let scroll = UIScrollView()
-    private var addButton: UIButton!
+    private var addButton: UIButton?          // the capsule, before iPadOS 26
+    private var addItem: UIBarButtonItem?     // the bar's own button
 
     // the app's tokens (styles.css), light and dark
     private struct Palette {
@@ -810,17 +811,26 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
         navigationController?.overrideUserInterfaceStyle = .dark   // the bar is always navy
         navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .cancel, target: self, action: #selector(cancel))
 
-        var add = UIButton.Configuration.filled()
-        add.title = spec.saveLabel
-        add.baseBackgroundColor = c.blueBtn
-        add.baseForegroundColor = .white
-        add.cornerStyle = .capsule
-        add.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
-        add.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
-            var a = a; a.font = UIFont.systemFont(ofSize: 15, weight: .bold); return a
+        if #available(iOS 26.0, *) {
+            // iPadOS 26 puts bar buttons in glass: the prominent style is one blue glass pill
+            let item = UIBarButtonItem(title: spec.saveLabel, style: .prominent, target: self, action: #selector(saveFromBar))
+            item.tintColor = c.blueBtn
+            addItem = item
+        } else {
+            var add = UIButton.Configuration.filled()
+            add.title = spec.saveLabel
+            add.baseBackgroundColor = c.blueBtn
+            add.baseForegroundColor = .white
+            add.cornerStyle = .capsule
+            add.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
+            add.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { a in
+                var a = a; a.font = UIFont.systemFont(ofSize: 15, weight: .bold); return a
+            }
+            let button = UIButton(configuration: add, primaryAction: UIAction { [weak self] _ in self?.saveTapped() })
+            addButton = button
+            addItem = UIBarButtonItem(customView: button)
         }
-        addButton = UIButton(configuration: add, primaryAction: UIAction { [weak self] _ in self?.saveTapped() })
-        navigationItem.rightBarButtonItem = UIBarButtonItem(customView: addButton)
+        navigationItem.rightBarButtonItem = addItem
 
         // the page: heading, card of fields, note
         scroll.alwaysBounceVertical = true
@@ -1027,6 +1037,7 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
         let ready = spec.fields.filter { $0.required && $0.kind == "text" }.allSatisfy {
             !(textFields[$0.key]?.text ?? $0.value).trimmingCharacters(in: .whitespaces).isEmpty
         }
+        addItem?.isEnabled = ready
         addButton?.isEnabled = ready
         addButton?.alpha = ready ? 1 : 0.45
     }
@@ -1035,11 +1046,12 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         let texts = spec.fields.filter { $0.kind == "text" }.compactMap { textFields[$0.key] }
         if let i = texts.firstIndex(of: textField), i + 1 < texts.count { texts[i + 1].becomeFirstResponder() }
-        else if addButton.isEnabled { saveTapped() }
+        else if addItem?.isEnabled == true { saveTapped() }
         return false
     }
 
     @objc private func cancel() { finish(nil) }
+    @objc private func saveFromBar() { saveTapped() }
 
     private func saveTapped() {
         var values: [String: String] = [:]
