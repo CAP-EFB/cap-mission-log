@@ -5,7 +5,7 @@
    All data stays in the browser (IndexedDB with a localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.40.0';
+const APP_VERSION = '1.40.1';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3505,7 +3505,13 @@ function missionItemHTML(mission) {
       </button>
       ${expanded ? `<div class="mlist-body">
         <div class="mlist-sub">Air sorties</div>
-        ${sorties.length ? `<div class="log-list">${sorties.map(sortieCardRowHTML).join('')}</div>`
+        ${sorties.length ? `<div class="log-list">${sorties.map((l, i) => mission.closed ? sortieCardRowHTML(l, i) : `<div class="sortie-line">
+            ${sortieCardRowHTML(l, i)}
+            <button type="button" class="sortie-copy" data-act="dup-sortie" data-id="${esc(l.id)}" aria-label="Copy ${esc(sortieLabel(l, i))}" title="Copy sortie">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span>Copy</span>
+            </button>
+          </div>`).join('')}</div>`
           : '<p class="sheet-note" style="margin:0 0 10px">No sorties yet. Add each air sortie of this mission as it is in WMIRS.</p>'}
         <div class="btn-row">
           ${mission.closed ? '' : '<button type="button" class="btn primary" data-act="add-sortie">+ Add sortie</button>'}
@@ -3729,7 +3735,7 @@ function openAddSortieSheet(source) {
   const note = dup
     ? 'The brief, crew, aircraft, frequencies, nav aids and search area are copied from ' + fromName + '. Checkpoints, times, observations, notes and the debrief start empty.'
     : 'As in WMIRS. ' + (prev ? 'Crew, frequencies, nav aids and the search area are copied from ' + fromName + '.' : 'Crew, frequencies and the search area are set up on Brief.');
-  const title = dup ? 'Duplicate sortie' : 'Add sortie';
+  const title = dup ? 'Copy sortie' : 'Add sortie';
   const sub = missionTitle(mission) + (mission.symbol ? ' / ' + mission.symbol : '');
   if (NATIVE) {
     const theme = state.settings.theme || 'auto';
@@ -3737,7 +3743,7 @@ function openAddSortieSheet(source) {
       title, subtitle: sub,
       icon: 'list.bullet.clipboard',   // the Brief tab's clipboard
       dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
-      saveLabel: dup ? 'Duplicate' : 'Add',
+      saveLabel: dup ? 'Copy' : 'Add',
       note,
       fields: [
         { key: 'number', label: 'Sortie No.', placeholder: 'A0001', value: values.number, capitalize: 'characters', required: true, half: true },
@@ -3772,7 +3778,7 @@ function openAddSortieSheet(source) {
     </div>
     <p class="sheet-note">${esc(note)}</p>`,
     footer: `<button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn primary" data-act="ns-save">${dup ? 'Duplicate sortie' : 'Add sortie'}</button>`,
+      <button type="button" class="btn primary" data-act="ns-save">${dup ? 'Copy sortie' : 'Add sortie'}</button>`,
     onClose: () => { sortieFormSource = null; }
   });
   const number = $('#ns-number');
@@ -3847,12 +3853,14 @@ function createSortie(mission, values, source) {
     : label + ' added' + (prev ? ' · crew and search area copied' : ' · set up its crew and search area'));
 }
 
-// Duplicate the open sortie (its brief, not what was flown).
-function duplicateSortie() {
-  const log = activeSortie();
+// Copy a sortie within its mission (its brief, not what was flown): the one
+// tapped in the Missions list, or the open one.
+function duplicateSortie(id) {
+  const log = id ? state.logs.find(l => l.id === id) : activeSortie();
   if (!log) return;
   const mission = missionOf(log);
   if (mission.closed) { closeSheet(); toast('Mission closed · reopen it to add a sortie'); return; }
+  state.activeMissionId = mission.id;   // the copy goes into the sortie's own mission
   closeSheet();
   openAddSortieSheet(log);
 }
@@ -3941,7 +3949,7 @@ function planView(log) {
         ${field('Reporting CAPID', textInput('sar.reporterCapid', sar.reporterCapid, { className: 'mono', inputmode: 'numeric' }))}
       </div>
       <div class="btn-row" style="margin-top:14px">
-        <button type="button" class="btn small" data-act="dup-sortie">Duplicate sortie</button>
+        <button type="button" class="btn small" data-act="dup-sortie">Copy sortie</button>
         <button type="button" class="btn small danger" data-act="del-log">Delete sortie</button>
       </div>
     </section>
@@ -7209,7 +7217,7 @@ function sortieSheet() {
     sub: missionTitle(missionOf(log)) + ' · ' + sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
     body: `<div class="log-list" data-keep-tab>${sorties.map(sortieCardRowHTML).join('')}</div>`,
     footer: `<button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn" data-act="dup-sortie">Duplicate ${esc(sortieLabel(log, sorties.indexOf(log)))}</button>
+      <button type="button" class="btn" data-act="dup-sortie">Copy ${esc(sortieLabel(log, sorties.indexOf(log)))}</button>
       <button type="button" class="btn primary" data-act="add-sortie">+ Add sortie</button>`
   });
 }
@@ -8671,7 +8679,7 @@ const actions = {
   'nm-save': () => saveNewMission(),
   'nm-today': () => { const d = $('#nm-date'); if (d) d.value = todayMissionDate(); },
   'ns-save': () => saveAddSortie(),
-  'dup-sortie': () => duplicateSortie(),
+  'dup-sortie': el => duplicateSortie(el.dataset.id),
   'goto-ops': () => {
     if (activeTab !== 'fly') switchTab('fly');
     setFlyLog(true, 'full');
