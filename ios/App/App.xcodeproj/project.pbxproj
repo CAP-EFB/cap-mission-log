@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D4C0A01000000000000F00A /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F009 /* Glass.swift */; };
 		4D4C0A01000000000000F008 /* WebMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F007 /* WebMigration.swift */; };
 		4D4C0A01000000000000F006 /* Aviation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F005 /* Aviation.swift */; };
 		4D4C0A01000000000000F004 /* Pdf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F003 /* Pdf.swift */; };
@@ -60,6 +61,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		4D4C0A01000000000000F009 /* Glass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glass.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F007 /* WebMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebMigration.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F005 /* Aviation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Aviation.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F003 /* Pdf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pdf.swift; sourceTree = "<group>"; };
@@ -148,6 +150,7 @@
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				4D4C0A010000000000000001 /* NativeKit.swift */,
+				4D4C0A01000000000000F009 /* Glass.swift */,
 				4D4C0A01000000000000F007 /* WebMigration.swift */,
 				4D4C0A01000000000000F005 /* Aviation.swift */,
 				4D4C0A01000000000000F003 /* Pdf.swift */,
@@ -295,6 +298,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				4D4C0A010000000000000002 /* NativeKit.swift in Sources */,
+				4D4C0A01000000000000F00A /* Glass.swift in Sources */,
 				4D4C0A01000000000000F008 /* WebMigration.swift in Sources */,
 				4D4C0A01000000000000F006 /* Aviation.swift in Sources */,
 				4D4C0A01000000000000F004 /* Pdf.swift in Sources */,

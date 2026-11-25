@@ -151,7 +151,7 @@ struct SketchScreen: View {
                     .padding(.horizontal, 14).padding(.vertical, 10)
                 }
                 .background(c.card)
-                SketchHost(log: log, page: p.page, model: model)
+                SketchHost(log: log, page: p.page, model: model).ignoresSafeArea(edges: .bottom)
                     .id(Util.str(p.page["id"]) + Util.str(p.page["bg"]))
             }
             .confirmationDialog(p.count > 1 ? "Delete page \(p.index + 1) of the sketch pad?" : "Clear the only page of the sketch pad, background and all?",
@@ -164,7 +164,7 @@ struct SketchScreen: View {
 
     private func tool(_ icon: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) { Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 26, height: 26) }
-            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+            .glassButton().controlSize(.small)
     }
 
     private func setPages(_ log: Sortie, _ pages: [JSON]) { app.setLog(log.id, "sketches", pages) }

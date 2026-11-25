@@ -942,8 +942,8 @@ struct MissionsScreen: View {
                 .font(.system(size: 26, weight: .semibold))
                 .foregroundStyle(.white)
                 .frame(width: 62, height: 62)
-                .background(Circle().fill(LinearGradient(colors: [c.blue, c.navy2], startPoint: .top, endPoint: .bottom)))
-                .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+                .glass(in: Circle(), tint: Theme.blue, interactive: true)
+                .shadow(color: Theme.blue.opacity(0.35), radius: 14, y: 6)
         }
         .accessibilityLabel("Add")
     }
@@ -960,7 +960,7 @@ struct MissionsScreen: View {
                 Button { model.send("addMission", "") } label: {
                     Label("Add mission", systemImage: "plus").font(.headline).padding(.horizontal, 8).padding(.vertical, 4)
                 }
-                .buttonStyle(.borderedProminent).buttonBorderShape(.capsule).padding(.top, 4)
+                .glassButton(prominent: true).padding(.top, 4)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 36)
         }
@@ -1007,9 +1007,9 @@ struct MissionsScreen: View {
                         // where the sortie stands: Brief, Fly, Debrief or Close
                         Button { model.send("openSortie", s.id) } label: {
                             HStack(spacing: 6) { Image(systemName: stageIcon(s.next)); Text(s.next) }
-                                .font(.headline).foregroundStyle(c.navy)
+                                .font(.headline).foregroundStyle(.white)
                                 .padding(.horizontal, 18).padding(.vertical, 10)
-                                .background(.white, in: Capsule())
+                                .glass(in: Capsule(), tint: .white.opacity(0.16), interactive: true)
                         }
                         .buttonStyle(.plain)
                     }
@@ -1018,9 +1018,9 @@ struct MissionsScreen: View {
                 } else if !m.closed {
                     Button { model.send("addSortie", m.id) } label: {
                         Label("Add the first sortie", systemImage: "plus")
-                            .font(.headline).foregroundStyle(c.navy)
+                            .font(.headline).foregroundStyle(.white)
                             .padding(.horizontal, 18).padding(.vertical, 10)
-                            .background(.white, in: Capsule())
+                            .glass(in: Capsule(), tint: .white.opacity(0.16), interactive: true)
                     }
                     .buttonStyle(.plain)
                 }

@@ -1,0 +1,53 @@
+import SwiftUI
+
+/* Apple's Liquid Glass where the system has it (iOS 26 and later), and the
+   nearest blur material before that, so every control floats the same way
+   on every iPad the app supports. Tints are the app's own blue and green. */
+
+enum Theme {
+    static let blue = MissionsPalette.hex(0x1f7ad0)
+    static let green = MissionsPalette.hex(0x24935a)
+}
+
+extension View {
+    /// A glass surface behind the view, in `shape`, optionally tinted; interactive glass reacts to touch.
+    @ViewBuilder
+    func glass<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {
+        if #available(iOS 26.0, *) {
+            self.glassEffect(Self.glassStyle(tint: tint, interactive: interactive), in: shape)
+        } else {
+            self.background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    if let tint { shape.fill(tint.opacity(0.75)) }
+                    shape.stroke(.white.opacity(0.18), lineWidth: 0.5)
+                }
+            }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private static func glassStyle(tint: Color?, interactive: Bool) -> Glass {
+        var g = Glass.regular
+        if let tint { g = g.tint(tint) }
+        if interactive { g = g.interactive() }
+        return g
+    }
+
+    /// The app's buttons: clear glass, or glass tinted the app's blue for the main action of a screen.
+    @ViewBuilder
+    func glassButton(prominent: Bool = false, tint: Color = Theme.blue) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent { self.buttonStyle(.glassProminent).tint(tint) } else { self.buttonStyle(.glass).tint(tint) }
+        } else {
+            if prominent { self.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).tint(tint) }
+            else { self.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(tint) }
+        }
+    }
+
+    /// Groups glass shapes that sit close together so they blend as one (a no-op before iOS 26).
+    @ViewBuilder
+    func glassGroup(spacing: CGFloat = 12) -> some View {
+        if #available(iOS 26.0, *) { GlassEffectContainer(spacing: spacing) { self } } else { self }
+    }
+}

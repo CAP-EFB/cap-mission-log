@@ -219,7 +219,7 @@ struct TermsView: View {
                     app.setSetting("termsAcceptedAt", Util.now())
                     dismiss()
                 } label: { Text("I have read and accept").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6) }
-                .buttonStyle(.borderedProminent).padding()
+                .glassButton(prominent: true).padding()
                 .background(.regularMaterial)
             }
         }
@@ -392,10 +392,10 @@ struct OfflineMapsView: View {
                             Spacer()
                             if let job = maps.job, job.layer == layer {
                                 ProgressView(value: Double(job.done), total: Double(max(job.total, 1))).frame(width: 90)
-                                Button("Stop") { maps.cancel() }.buttonStyle(.bordered)
+                                Button("Stop") { maps.cancel() }.glassButton()
                             } else {
-                                if saved != nil { Button("Delete", role: .destructive) { maps.delete(log, layer) }.buttonStyle(.bordered) }
-                                Button("Save") { maps.save(log, layer) }.buttonStyle(.borderedProminent).disabled(maps.job != nil)
+                                if saved != nil { Button("Delete", role: .destructive) { maps.delete(log, layer) }.glassButton() }
+                                Button("Save") { maps.save(log, layer) }.glassButton(prominent: true).disabled(maps.job != nil)
                             }
                         }
                     }

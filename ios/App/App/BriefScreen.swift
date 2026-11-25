@@ -659,14 +659,14 @@ struct BriefScreen: View {
                 HStack(spacing: 12) {
                     if let p = prev {
                         Button { focus = nil; model.go(p.key) } label: { Label(p.title, systemImage: "chevron.left").lineLimit(1) }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            .glassButton()
                     }
                     Spacer(minLength: 0)
                     if let n = next {
                         Button { focus = nil; model.go(n.key) } label: {
                             HStack(spacing: 6) { Text("Next: " + n.title).lineLimit(1); Image(systemName: "chevron.right") }
                         }
-                        .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+                        .glassButton(prominent: true)
                     }
                 }
                 .font(.body.weight(.semibold))
@@ -790,7 +790,7 @@ struct BriefScreen: View {
                     .onAppear { norms[tPath] = .time }
                 Text("Z").foregroundStyle(c.muted)
                 Button("Now") { focus = nil; model.set(tPath, Zulu.now()) }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                    .glassButton().controlSize(.small)
                 TextField("Hobbs", text: model.text(hPath))
                     .keyboardType(.decimalPad).monospacedDigit().multilineTextAlignment(.trailing)
                     .foregroundStyle(c.blue).frame(width: 84)
@@ -806,7 +806,7 @@ struct BriefScreen: View {
                     .foregroundStyle(c.blue)
                     .focused($focus, equals: path)
                 Button("Now") { focus = nil; model.set(path, kind == "time" ? Zulu.now() : Zulu.dateTime()) }
-                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                    .glassButton().controlSize(.small)
             }
         case let .buttons(items):
             FlowLayout(spacing: 8) {
@@ -834,7 +834,7 @@ struct BriefScreen: View {
                 }
             }
             .padding(.horizontal, 18).padding(.vertical, 11)
-            .background(.regularMaterial, in: Capsule())
+            .glass(in: Capsule())
             .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
             .padding(.bottom, 22)
             .transition(.move(edge: .bottom).combined(with: .opacity))

@@ -454,7 +454,7 @@ struct FlyScreen: View {
     var body: some View {
         if let log = app.activeSortie {
             ZStack(alignment: .topLeading) {
-                FlyMap(log: log, layer: ChartLayer.current, model: map).ignoresSafeArea(edges: .horizontal)
+                FlyMap(log: log, layer: ChartLayer.current, model: map).ignoresSafeArea(edges: [.horizontal, .bottom])   // under the glass tab bar
                 VStack(alignment: .leading, spacing: 10) {
                     opsChip(log)
                     if let f = gps.fresh {
@@ -492,7 +492,7 @@ struct FlyScreen: View {
                 .font(.caption).foregroundStyle(.white.opacity(0.75))
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(.ultraThinMaterial.opacity(0.95), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .environment(\.colorScheme, .dark)
     }
 
@@ -515,7 +515,7 @@ struct FlyScreen: View {
         return Button { app.addOpsCheck() } label: {
             HStack(spacing: 8) { Circle().fill(color).frame(width: 9, height: 9); Text(text).font(.subheadline.weight(.semibold)) }
                 .padding(.horizontal, 14).padding(.vertical, 9)
-                .background(.ultraThinMaterial, in: Capsule())
+                .glass(in: Capsule(), interactive: true)
         }
         .buttonStyle(.plain)
         .environment(\.colorScheme, .dark)
@@ -559,9 +559,8 @@ struct FlyScreen: View {
         }
         .frame(width: 168, alignment: .leading)
         .padding(.horizontal, 12).padding(.vertical, 9)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(next ? AnyShapeStyle(Color.blue.opacity(0.85)) : done ? AnyShapeStyle(Color.green.opacity(0.55)) : AnyShapeStyle(.ultraThinMaterial)))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(next ? 0.6 : 0.15)))
+        // the next checkpoint in the app's blue, those done in green, the rest clear glass
+        .glass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), tint: next ? Theme.blue : done ? Theme.green.opacity(0.7) : nil, interactive: true)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
     }
@@ -585,21 +584,22 @@ struct FlyScreen: View {
             .pickerStyle(.segmented)
             .frame(width: 280)
             .padding(6)
-            .background(.ultraThinMaterial, in: Capsule())
+            .glass(in: Capsule())
         }
+        .glassGroup()
         .environment(\.colorScheme, .dark)
     }
 
     private func pill(_ text: String, _ icon: String) -> some View {
         Label(text, systemImage: icon).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(.ultraThinMaterial, in: Capsule())
+            .glass(in: Capsule(), interactive: true)
     }
 
     private func round(_ icon: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
             Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 44, height: 44).background(.ultraThinMaterial, in: Circle())
+                .frame(width: 44, height: 44).glass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain)
     }
@@ -632,9 +632,9 @@ struct HobbsKeypad: View {
                 }
             }
             HStack {
-                Button("Skip") { done() }.buttonStyle(.bordered)
+                Button("Skip") { done() }.glassButton()
                 Spacer()
-                Button("Save") { save() }.buttonStyle(.borderedProminent)
+                Button("Save") { save() }.glassButton(prominent: true)
             }
         }
         .padding(16)
@@ -687,13 +687,13 @@ struct EntryEditor: View {
                         Spacer()
                         TextField("HHMM", text: $time).keyboardType(.numberPad).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 80)
                         Text("Z").foregroundStyle(.secondary)
-                        Button("Now") { time = Zulu.now() }.buttonStyle(.bordered).controlSize(.small)
+                        Button("Now") { time = Zulu.now() }.glassButton().controlSize(.small)
                     }
                     HStack {
                         Text("Hobbs")
                         Spacer()
                         TextField("1234.5", text: $hobbs).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 110)
-                        Button("Last") { hobbs = app.activeSortie?.lastHobbs ?? "" }.buttonStyle(.bordered).controlSize(.small)
+                        Button("Last") { hobbs = app.activeSortie?.lastHobbs ?? "" }.glassButton().controlSize(.small)
                     }
                 }
                 Section {
@@ -711,7 +711,7 @@ struct EntryEditor: View {
                 Section {
                     TextField("Event", text: $event)
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack { ForEach(Checkpoints.events, id: \.self) { e in Button(e) { event = e }.buttonStyle(.bordered).controlSize(.small) } }
+                        HStack { ForEach(Checkpoints.events, id: \.self) { e in Button(e) { event = e }.glassButton().controlSize(.small) } }
                     }
                     TextField("Remarks", text: $note, axis: .vertical).lineLimit(2...6)
                 }

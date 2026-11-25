@@ -39,6 +39,7 @@ extension AppState {
 struct RootView: View {
     @ObservedObject var app = AppState.shared
     @ObservedObject var gps = LocationService.shared
+    @Namespace private var tabSpace
     @Environment(\.colorScheme) private var scheme
     @State private var tab: AppTab = .missions
     @State private var showSorties = false
@@ -58,7 +59,8 @@ struct RootView: View {
             header.zIndex(1)   // its fade lies over the page
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            tabBar
+                // the tab bar floats over the page, which scrolls on beneath it
+                .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
         }
         .background(c.bg.ignoresSafeArea())
         .overlay(alignment: .bottom) { toast.view.padding(.bottom, 86) }
@@ -116,10 +118,11 @@ struct RootView: View {
                     Text(app.saveStatus).font(.caption2).foregroundStyle(.white.opacity(0.6))
                 }
             }
-            Button { Actions.print() } label: { Image(systemName: "printer").font(.title3) }
-                .foregroundStyle(.white).accessibilityLabel("Print or save PDF")
-            Button { Actions.menu() } label: { Image(systemName: "line.3.horizontal").font(.title3) }
-                .foregroundStyle(.white).accessibilityLabel("Menu")
+            HStack(spacing: 8) {
+                headerButton("printer", "Print or save PDF") { Actions.print() }
+                headerButton("line.3.horizontal", "Menu") { Actions.menu() }
+            }
+            .glassGroup()
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -129,6 +132,16 @@ struct RootView: View {
             LinearGradient(colors: [chrome, chrome.opacity(0)], startPoint: .top, endPoint: .bottom)
                 .frame(height: 18).opacity(0.75).offset(y: 18).allowsHitTesting(false)
         }
+    }
+
+    private func headerButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 42, height: 42).glass(in: Circle(), interactive: true)
+        }
+        .buttonStyle(.plain)
+        .environment(\.colorScheme, .dark)
+        .accessibilityLabel(label)
     }
 
     /// Navy with a faint chart texture (contours, a river, a graticule) that thins out towards the bottom edge.
@@ -164,8 +177,9 @@ struct RootView: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 10).padding(.vertical, 5)
-        .background(Capsule().fill(.white.opacity(0.1)))
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .glass(in: Capsule())
+        .environment(\.colorScheme, .dark)
     }
 
     private var sortiePicker: some View {
@@ -230,22 +244,29 @@ struct RootView: View {
             ForEach(AppTab.allCases) { t in
                 let disabled = locked && t != .missions
                 Button { tab = t } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: t.icon).font(.system(size: 20, weight: .medium))
-                            .frame(width: 56, height: 30)
-                            .background(Capsule().fill(tab == t ? Color.white.opacity(0.14) : .clear))
-                        Text(t.title).font(.caption.weight(.semibold))
+                    VStack(spacing: 2) {
+                        Image(systemName: t.icon).font(.system(size: 19, weight: .medium)).frame(height: 24)
+                        Text(t.title).font(.caption2.weight(.semibold))
                     }
-                    .foregroundStyle(tab == t ? .white : .white.opacity(disabled ? 0.3 : 0.62))
-                    .frame(maxWidth: .infinity)
+                    .foregroundStyle(tab == t ? c.blue : c.text.opacity(disabled ? 0.3 : 0.75))
+                    .frame(maxWidth: .infinity).padding(.vertical, 7)
+                    .background {
+                        if tab == t { Capsule().fill(Color.primary.opacity(0.09)).matchedGeometryEffect(id: "tab", in: tabSpace) }
+                    }
+                    .contentShape(Capsule())
                 }
+                .buttonStyle(.plain)
                 .disabled(disabled)
-                if t == .missions { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 30) }
+                if t == .missions { Rectangle().fill(.primary.opacity(0.12)).frame(width: 1, height: 28).padding(.horizontal, 2) }
             }
         }
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .background(chrome.ignoresSafeArea(edges: .bottom))
+        .padding(5)
+        .glass(in: Capsule())
+        .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+        .frame(maxWidth: 760)
+        .padding(.horizontal, 24)
+        .padding(.bottom, 6)
+        .animation(.spring(response: 0.32, dampingFraction: 0.82), value: tab)
     }
 
     // MARK: wiring the reused screens to the data
@@ -367,8 +388,8 @@ final class Toaster: ObservableObject {
                 }
             }
             .padding(.horizontal, 18).padding(.vertical, 11)
-            .background(.regularMaterial, in: Capsule())
-            .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+            .glass(in: Capsule())
+            .shadow(color: .black.opacity(0.14), radius: 12, y: 5)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }

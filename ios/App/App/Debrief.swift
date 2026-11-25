@@ -138,7 +138,7 @@ struct CloseScreen: View {
                                 app.updateLog(log.id) { $0["closed"] = false; $0["closedAt"] = 0 }
                                 Toaster.shared.show("Sortie reopened")
                             }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule)
+                            .glassButton()
                         }
                     }
                     .listRowBackground(c.card)
@@ -153,7 +153,7 @@ struct CloseScreen: View {
                             .multilineTextAlignment(.trailing).monospacedDigit().foregroundStyle(c.blue)
                             .textInputAutocapitalization(.characters).autocorrectionDisabled()
                         Button("Now") { app.setLog(log.id, "signoff.dateTime", Zulu.dateTime()); Toaster.shared.show("Date time stamped") }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                            .glassButton().controlSize(.small)
                     }
                 } header: { Text("Sign-off") }
                 .listRowBackground(c.card)
