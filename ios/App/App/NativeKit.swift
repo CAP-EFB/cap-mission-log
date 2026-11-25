@@ -879,7 +879,21 @@ final class MissionsModel: ObservableObject {
         let current = new.missions.first(where: { $0.current })?.id
         if let current = current, current != lastCurrent { expanded.insert(current) }
         lastCurrent = current
-        data = new
+        // a different current sortie swaps the card over; other updates just show
+        let sortie = Self.currentKey(new)
+        if !lastSortie.isEmpty, sortie != lastSortie {
+            withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { data = new }
+        } else {
+            data = new
+        }
+        lastSortie = sortie
+    }
+
+    private var lastSortie = ""
+    /// The current mission and its current sortie, as one key.
+    static func currentKey(_ d: MissionsData) -> String {
+        guard let m = d.missions.first(where: { $0.current }) else { return "" }
+        return m.id + "/" + (m.sorties.first { $0.current }?.id ?? "")
     }
 
     func flash(_ text: String) {
@@ -922,9 +936,17 @@ struct MissionsScreen: View {
         VStack(spacing: 0) {
             // the current mission stays put; the missions scroll under it
             if let m = current {
-                hero(m)
-                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 6)
-                    .zIndex(1)
+                // the card for the newly current sortie is dealt in from the right over the old one,
+                // which shrinks back and fades
+                ZStack {
+                    hero(m)
+                        .id(MissionsModel.currentKey(model.data))
+                        .transition(.asymmetric(
+                            insertion: .move(edge: .trailing).combined(with: .opacity),
+                            removal: .scale(scale: 0.88, anchor: .center).combined(with: .opacity)))
+                }
+                .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 6)
+                .zIndex(1)
             }
             List {
                 if model.data.missions.isEmpty {
