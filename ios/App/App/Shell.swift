@@ -1,0 +1,438 @@
+import UIKit
+import SwiftUI
+
+/* The app's native shell: the navy header (logo, mission and sortie, save
+   state, print and menu), the screen for the tab, and the tab bar. Screens
+   read and write AppState directly. */
+
+// MARK: - Presenting UIKit screens from SwiftUI
+
+enum Present {
+    static var top: UIViewController? {
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        var vc = scene?.windows.first { $0.isKeyWindow }?.rootViewController
+        while let next = vc?.presentedViewController { vc = next }
+        return vc
+    }
+
+    static func form(_ spec: NativeForm.Spec, size: CGSize = CGSize(width: 560, height: 440), done: @escaping ([String: String]?) -> Void) {
+        let nav = UINavigationController(rootViewController: NativeForm(spec: spec, done: done))
+        nav.modalPresentationStyle = .formSheet
+        nav.preferredContentSize = size
+        top?.present(nav, animated: true)
+    }
+}
+
+// MARK: - Theme
+
+extension AppState {
+    var dark: Bool {
+        let theme = Util.str(setting("theme"))
+        if theme == "dark" { return true }
+        if theme == "light" { return false }
+        return UITraitCollection.current.userInterfaceStyle == .dark
+    }
+}
+
+// MARK: - Root
+
+struct RootView: View {
+    @ObservedObject var app = AppState.shared
+    @Environment(\.colorScheme) private var scheme
+    @State private var tab: AppTab = .missions
+    @State private var showSorties = false
+    @StateObject private var missionsModel = MissionsModel()
+    @StateObject private var brief = BriefModel()
+    @StateObject private var toast = Toaster.shared
+
+    private var isDark: Bool {
+        let theme = Util.str(app.setting("theme"))
+        return theme == "dark" || (theme != "light" && scheme == .dark)
+    }
+    private var c: MissionsPalette { .of(isDark) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            tabBar
+        }
+        .background(c.bg.ignoresSafeArea())
+        .overlay(alignment: .bottom) { toast.view.padding(.bottom, 86) }
+        .preferredColorScheme(Util.str(app.setting("theme")) == "dark" ? .dark : Util.str(app.setting("theme")) == "light" ? .light : nil)
+        .onAppear(perform: wire)
+        .onChange(of: app.activeId) { _ in if app.activeSortie == nil && tab != .missions { tab = .missions } }
+    }
+
+    // MARK: header
+
+    private let chrome = MissionsPalette.hex(0x1c2632)
+
+    private var header: some View {
+        let mission = app.activeMission
+        let log = app.activeSortie
+        return HStack(spacing: 14) {
+            Button { tab = .missions } label: {
+                Image("Logo").resizable().scaledToFit().frame(height: 40)
+            }
+            .accessibilityLabel("All missions")
+            Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 10) {
+                    Button { if mission != nil { Forms.missionDetails(nil) } else { Forms.addMission() } } label: {
+                        if let mission {
+                            Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white)
+                        } else {
+                            Label(app.missions.isEmpty ? "Start Here" : "Add a mission", systemImage: "plus.circle.fill")
+                                .font(.headline).foregroundStyle(.white)
+                        }
+                    }
+                    if let log {
+                        Button { showSorties = true } label: {
+                            HStack(spacing: 4) {
+                                Text(app.label(log)).font(.headline)
+                                Image(systemName: "chevron.down").font(.caption.weight(.bold))
+                            }
+                            .foregroundStyle(.white.opacity(0.9))
+                        }
+                        .popover(isPresented: $showSorties, arrowEdge: .top) { sortiePicker }
+                    }
+                }
+                if let log {
+                    let rest = ([log.s("callsign")] + log.crewInOrder.map { Util.trimmed($0["name"]) }).filter { !$0.isEmpty }
+                    if !rest.isEmpty {
+                        Text(rest.joined(separator: "  ·  ")).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    }
+                }
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 6) {
+                Circle().fill(app.saveStatus.hasPrefix("Save trouble") ? Color.red : Color.green).frame(width: 7, height: 7)
+                Text(app.saveStatus).font(.caption2).foregroundStyle(.white.opacity(0.6))
+            }
+            Button { Actions.print() } label: { Image(systemName: "printer").font(.title3) }
+                .foregroundStyle(.white).accessibilityLabel("Print or save PDF")
+            Button { Actions.menu() } label: { Image(systemName: "line.3.horizontal").font(.title3) }
+                .foregroundStyle(.white).accessibilityLabel("Menu")
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(LinearGradient(colors: [chrome, MissionsPalette.hex(0x152330)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+
+    private var sortiePicker: some View {
+        let log = app.activeSortie
+        let list = log.map { app.sorties(of: $0.missionId) } ?? []
+        let data = SortiePickerData(dark: isDark, title: "Sorties",
+            subtitle: AppState.title(app.activeMission) + " · \(list.count) sortie" + (list.count == 1 ? "" : "s"),
+            sorties: list.enumerated().map { i, s in
+                .init(id: s.id, label: s.label(index: i), meta: Meta.line(s), status: s.status, current: s.id == log?.id)
+            })
+        return SortiePickerView(data: data) { id in
+            showSorties = false
+            app.selectSortie(id)
+        }
+        .frame(width: 400, height: SortiePickerView.headerHeight + CGFloat(min(list.count, 7)) * SortiePickerView.rowHeight + 8)
+    }
+
+    // MARK: content
+
+    @ViewBuilder private var content: some View {
+        switch tab {
+        case .missions:
+            MissionsScreen(model: missionsModel)
+                .onAppear { missionsModel.apply(Adapters.missions(app, dark: isDark)) }
+                .onReceive(app.$doc) { _ in missionsModel.apply(Adapters.missions(app, dark: isDark)) }
+        case .brief:
+            BriefScreen(model: brief)
+                .onAppear(perform: loadBrief)
+                .onChange(of: app.activeId) { _ in loadBrief() }
+        default:
+            Pending(title: tab.title, c: c)
+        }
+    }
+
+    private func loadBrief() {
+        guard let log = app.activeSortie else { return }
+        brief.apply(doc: log.json, dark: isDark, current: brief.current, hasPlan: !(log.json["fpl"] is NSNull) && log.json["fpl"] != nil)
+    }
+
+    // MARK: tab bar
+
+    private var tabBar: some View {
+        let locked = app.activeSortie == nil
+        return HStack(spacing: 0) {
+            ForEach(AppTab.allCases) { t in
+                let disabled = locked && t != .missions
+                Button { tab = t } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: t.icon).font(.system(size: 20, weight: .medium))
+                            .frame(width: 56, height: 30)
+                            .background(Capsule().fill(tab == t ? Color.white.opacity(0.14) : .clear))
+                        Text(t.title).font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(tab == t ? .white : .white.opacity(disabled ? 0.3 : 0.62))
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(disabled)
+                if t == .missions { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 30) }
+            }
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 4)
+        .background(chrome.ignoresSafeArea(edges: .bottom))
+    }
+
+    // MARK: wiring the reused screens to the data
+
+    private func wire() {
+        missionsModel.send = { act, id in Actions.missions(act, id, open: { tab = $0 }) }
+        brief.send = { data in
+            guard let log = app.activeSortie else { return }
+            switch Util.str(data["act"]) {
+            case "set": app.setLog(log.id, Util.str(data["path"]), data["value"] ?? "")
+            case "action": Actions.brief(Util.str(data["name"]), log: log)
+            default: break
+            }
+        }
+    }
+}
+
+/// A screen not yet native (while the app is being rebuilt).
+struct Pending: View {
+    let title: String
+    let c: MissionsPalette
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "hammer").font(.largeTitle).foregroundStyle(c.muted)
+            Text(title).font(.title2.weight(.bold)).foregroundStyle(c.text)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - From the data to the reused screens
+
+enum Meta {
+    /// One line about a sortie: type, aircraft, times, entries logged, crew.
+    static func line(_ s: Sortie) -> String {
+        let tail = s.s("aircraft").isEmpty ? "no tail" : s.s("aircraft")
+        let aircraft = tail + (s.s("callsign").isEmpty ? "" : " · " + s.s("callsign"))
+        let times = s.time("engineStart").isEmpty ? "not flown yet"
+            : Zulu.fmt(s.time("engineStart")) + (s.time("shutDown").isEmpty ? " →" : "–" + Zulu.fmt(s.time("shutDown")))
+        let crew = s.crewInOrder.map { Util.trimmed($0["name"]) }.filter { !$0.isEmpty }.joined(separator: ", ")
+        return [s.s("sortieType"), aircraft, times, "\(s.entries.count + s.observations.count) logged", crew]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+enum Adapters {
+    static func missions(_ app: AppState, dark: Bool) -> MissionsData {
+        MissionsData(dark: dark, missions: app.missionsInOrder.map { m in
+            let id = Util.str(m["id"])
+            let list = app.sorties(of: id)
+            let hobbs = list.reduce(0.0) { $0 + ($1.totals.hobbs ?? 0) }
+            let indexed = Array(list.enumerated())
+            let ordered = indexed.filter { !$0.element.closed } + indexed.filter { $0.element.closed }
+            return MissionsData.Mission(
+                id: id, number: AppState.title(m), name: Util.trimmed(m["name"]), symbol: Util.trimmed(m["symbol"]),
+                date: Util.trimmed(m["date"]), hobbs: hobbs > 0 ? Util.decimal(hobbs) : "",
+                closed: (m["closed"] as? Bool) ?? false, current: id == app.activeMissionId,
+                sorties: ordered.map { i, s in
+                    let times = s.time("engineStart").isEmpty ? "" : Zulu.fmt(s.time("engineStart"))
+                        + (s.time("shutDown").isEmpty ? " →" : " – " + Zulu.fmt(s.time("shutDown")))
+                    return MissionsData.Sortie(
+                        id: s.id, label: s.label(index: i), type: s.s("sortieType"),
+                        aircraft: [s.s("aircraft"), s.s("callsign")].filter { !$0.isEmpty }.joined(separator: " · "),
+                        times: times, crew: s.crewInOrder.map { Util.trimmed($0["name"]) }.filter { !$0.isEmpty }.joined(separator: ", "),
+                        status: s.status, next: app.stage(s).label, logged: s.entries.count + s.observations.count,
+                        current: s.id == app.activeId && id == app.activeMissionId)
+                })
+        })
+    }
+}
+
+// MARK: - Messages
+
+/// A short message at the bottom of the screen, with an optional button (Undo).
+final class Toaster: ObservableObject {
+    static let shared = Toaster()
+    @Published var text: String?
+    @Published var actionLabel: String?
+    private var action: (() -> Void)?
+    private var work: DispatchWorkItem?
+
+    func show(_ text: String, action label: String? = nil, _ run: (() -> Void)? = nil) {
+        work?.cancel()
+        withAnimation(.spring(response: 0.3)) { self.text = text; actionLabel = label }
+        action = run
+        let w = DispatchWorkItem { [weak self] in withAnimation { self?.text = nil }; self?.action = nil }
+        work = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + (label == nil ? 2.6 : 6), execute: w)
+    }
+
+    @ViewBuilder var view: some View {
+        if let text {
+            HStack(spacing: 14) {
+                Text(text).font(.subheadline.weight(.semibold))
+                if let label = actionLabel {
+                    Button(label) { self.action?(); self.action = nil; withAnimation { self.text = nil } }.font(.subheadline.weight(.bold))
+                }
+            }
+            .padding(.horizontal, 18).padding(.vertical, 11)
+            .background(.regularMaterial, in: Capsule())
+            .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+// MARK: - Forms
+
+enum Forms {
+    static var dark: Bool { AppState.shared.dark }
+
+    static func addMission() {
+        Present.form(.init(title: "Add mission", subtitle: "From WMIRS", icon: "text.book.closed", saveLabel: "Add",
+            note: "Only the mission number is required. The rest can be added later.", dark: dark, fields: [
+                .init(key: "number", label: "Mission No.", placeholder: "27-T-3852", value: "", kind: "text", capitalize: "characters", required: true, half: true, options: []),
+                .init(key: "symbol", label: "Mission Symbol", placeholder: "A31", value: "", kind: "text", capitalize: "characters", required: false, half: true, options: []),
+                .init(key: "name", label: "Mission Name", placeholder: "As in WMIRS", value: "", kind: "text", capitalize: "words", required: false, half: false, options: []),
+                .init(key: "date", label: "Mission Date", placeholder: "", value: Zulu.missionDate(), kind: "date", capitalize: "characters", required: false, half: false, options: [])
+            ])) { values in
+            guard let v = values, let m = AppState.shared.addMission(number: v["number"] ?? "", symbol: v["symbol"] ?? "",
+                                                                 name: v["name"] ?? "", date: v["date"] ?? "") else { return }
+            Toaster.shared.show("Mission \(AppState.title(m)) added · now add its first sortie")
+        }
+    }
+
+    /// Add a sortie to a mission (the current one unless named); it becomes current.
+    static func addSortie(_ missionId: String? = nil) {
+        let app = AppState.shared
+        guard let mission = app.mission(missionId ?? app.activeMissionId) else { addMission(); return }
+        if (mission["closed"] as? Bool) == true { Toaster.shared.show("Mission closed · reopen it to add a sortie"); return }
+        let id = Util.str(mission["id"])
+        let list = app.sorties(of: id)
+        let prev = list.last
+        let from = prev.map { $0.label(index: list.count - 1) } ?? ""
+        let sub = AppState.title(mission) + (Util.trimmed(mission["symbol"]).isEmpty ? "" : " / " + Util.trimmed(mission["symbol"]))
+        let f = { (key: String, label: String, ph: String, value: String) in
+            NativeForm.Field(key: key, label: label, placeholder: ph, value: value, kind: "text", capitalize: "characters", required: key == "number", half: true, options: [])
+        }
+        Present.form(.init(title: "Add sortie", subtitle: sub, icon: "list.bullet.clipboard", saveLabel: "Add",
+            note: "As in WMIRS. " + (prev == nil ? "Crew, frequencies and the search area are set up on Brief." : "Crew, frequencies, nav aids and the search area are copied from \(from)."),
+            dark: dark, fields: [
+                f("number", "Sortie No.", "A0001", Numbering.nextSortie(list)),
+                .init(key: "type", label: "Sortie Type", placeholder: "Select", value: prev?.s("sortieType") ?? "", kind: "select", capitalize: "", required: false, half: true, options: BriefCatalog.sortieTypes),
+                f("tail", "Tail No.", "N123CP", prev?.s("aircraft") ?? ""),
+                f("callsign", "Call Sign", "CAP1234", prev?.s("callsign") ?? ""),
+                f("dep", "Dep. Airport", "KBED", prev?.s("destAirport") ?? ""),
+                f("dest", "Dest. Airport", "KBED", prev?.s("destAirport") ?? "")
+            ])) { values in
+            guard let v = values, let log = app.createSortie(missionId: id, values: v) else { return }
+            Toaster.shared.show(app.label(log) + " added" + (prev == nil ? " · set up its crew and search area" : " · crew and search area copied"))
+        }
+    }
+
+    static func missionDetails(_ missionId: String?) {
+        let app = AppState.shared
+        guard let m = app.mission(missionId ?? app.activeMissionId) else { addMission(); return }
+        let id = Util.str(m["id"])
+        let list = app.sorties(of: id)
+        let hobbs = list.reduce(0.0) { $0 + ($1.totals.hobbs ?? 0) }
+        let data = MissionDetailsData(dark: dark, closed: (m["closed"] as? Bool) ?? false, number: Util.str(m["number"]),
+            symbol: Util.str(m["symbol"]), name: Util.str(m["name"]), date: Util.str(m["date"]),
+            hobbs: hobbs > 0 ? Util.decimal(hobbs) : "", sorties: list.count)
+        guard let top = Present.top else { return }
+        let host = UIHostingController(rootView: MissionDetailsView(data: data) { result in
+            top.dismiss(animated: true)
+            let act = Util.str(result["act"])
+            if act == "delete" { app.deleteMission(id); Toaster.shared.show("Mission deleted"); return }
+            guard !act.isEmpty, let v = result["values"] as? [String: String] else { return }
+            app.updateMission(id) { m in
+                let n = (v["number"] ?? "").trimmingCharacters(in: .whitespaces).uppercased()
+                if !n.isEmpty { m["number"] = n }
+                m["symbol"] = (v["symbol"] ?? "").uppercased()
+                m["name"] = v["name"] ?? ""
+                m["date"] = (v["date"] ?? "").uppercased()
+            }
+            if act == "toggleClosed" {
+                let closed = !((app.mission(id)?["closed"] as? Bool) ?? false)
+                app.setMissionClosed(id, closed)
+                Toaster.shared.show("Mission \(AppState.title(app.mission(id))) " + (closed ? "closed · moved to Closed" : "reopened"))
+            } else {
+                Toaster.shared.show("Mission \(AppState.title(app.mission(id))) saved")
+            }
+        })
+        host.modalPresentationStyle = .formSheet
+        host.preferredContentSize = CGSize(width: 560, height: 720)
+        top.present(host, animated: true)
+    }
+}
+
+// MARK: - Actions
+
+enum Actions {
+    static func missions(_ act: String, _ id: String, open: (AppTab) -> Void) {
+        let app = AppState.shared
+        switch act {
+        case "openSortie":
+            guard let log = app.logs.first(where: { $0.id == id }) else { return }
+            app.selectSortie(id)
+            open(app.stage(log).tab)
+        case "selectSortie": app.selectSortie(id)
+        case "copySortie": copySortie(id)
+        case "deleteSortie": app.deleteLog(id); Toaster.shared.show("Sortie deleted")
+        case "addMission": Forms.addMission()
+        case "addSortie": Forms.addSortie(id)
+        case "missionDetails": Forms.missionDetails(id)
+        case "toggleClosed":
+            let closed = !((app.mission(id)?["closed"] as? Bool) ?? false)
+            app.setMissionClosed(id, closed)
+            Toaster.shared.show("Mission \(AppState.title(app.mission(id))) " + (closed ? "closed · moved to Closed" : "reopened"))
+        default: break
+        }
+    }
+
+    static func copySortie(_ id: String) {
+        let app = AppState.shared
+        guard let src = app.logs.first(where: { $0.id == id }), let m = app.mission(src.missionId) else { return }
+        if (m["closed"] as? Bool) == true { Toaster.shared.show("Mission closed · reopen it to add a sortie"); return }
+        let list = app.sorties(of: src.missionId)
+        guard let copy = app.createSortie(missionId: src.missionId, values: [
+            "number": Numbering.nextSortie(list), "type": src.s("sortieType"), "tail": src.s("aircraft"),
+            "callsign": src.s("callsign"), "dep": src.s("depAirport"), "dest": src.s("destAirport")], source: src, makeCurrent: false) else { return }
+        Toaster.shared.show(app.label(copy) + " added · a copy of " + app.label(src))
+    }
+
+    static func brief(_ name: String, log: Sortie) {
+        let app = AppState.shared
+        switch name {
+        case "dup-sortie": copySortie(log.id)
+        case "del-log": app.deleteLog(log.id); Toaster.shared.show("Sortie deleted")
+        case "sar-clear-corners":
+            let before = log.doc.value("sar.corners")
+            let plan = log.json["fpl"]
+            app.updateLog(log.id) { j in
+                var d = SortieDoc(root: j)
+                d.set("sar.corners", Blank.sar()["corners"]!)
+                d.set("fpl", NSNull())
+                j = d.root
+            }
+            Toaster.shared.show("Search area corners cleared", action: "Undo") {
+                app.updateLog(log.id) { j in
+                    var d = SortieDoc(root: j)
+                    if let before { d.set("sar.corners", before) }
+                    d.set("fpl", plan ?? NSNull())
+                    j = d.root
+                }
+            }
+        default:
+            Toaster.shared.show("Coming soon in the native app")
+        }
+    }
+
+    static func print() { Toaster.shared.show("PDF export is moving to the native app") }
+    static func menu() { Toaster.shared.show("The menu is moving to the native app") }
+}

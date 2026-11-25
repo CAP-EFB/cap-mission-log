@@ -1,0 +1,309 @@
+import Foundation
+import SwiftUI
+
+/// The whole app's data, owned natively: missions, sorties and settings as
+/// one JSON document, loaded from and saved to MissionStore.
+final class AppState: ObservableObject {
+    static let shared = AppState()
+
+    @Published private(set) var doc: JSON = Blank.state()
+    @Published var saveStatus = "On this device"
+    private var saveWork: DispatchWorkItem?
+
+    // MARK: loading and saving
+
+    func load() {
+        if let text = try? MissionStore.shared.load(), let data = text.data(using: .utf8),
+           let parsed = (try? JSONSerialization.jsonObject(with: data)) as? JSON, parsed["logs"] is [Any] {
+            doc = parsed
+            fixActive()
+            saveStatus = "Saved"
+        } else {
+            doc = Blank.state()
+        }
+    }
+
+    /// Saves shortly after the last change (several edits in a row save once).
+    func save() {
+        doc["savedAt"] = Util.now()
+        doc["updatedAt"] = Util.now()
+        saveStatus = "Saving…"
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.writeNow() }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    /// Writes at once (the app is going to the background).
+    func flush() {
+        guard let work = saveWork else { return }
+        work.cancel()
+        saveWork = nil
+        writeNow()
+    }
+
+    private func writeNow() {
+        saveWork = nil
+        guard let data = try? JSONSerialization.data(withJSONObject: doc), let text = String(data: data, encoding: .utf8) else {
+            saveStatus = "Save trouble — export a backup"
+            return
+        }
+        MissionStore.shared.save(text) { [weak self] error in
+            DispatchQueue.main.async {
+                self?.saveStatus = error == nil ? "Saved " + AppState.clock() : "Save trouble — export a backup"
+            }
+        }
+    }
+
+    static func clock() -> String {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: Date())
+    }
+
+    // MARK: reading
+
+    var settings: JSON { (doc["settings"] as? JSON) ?? [:] }
+    func setting(_ key: String) -> Any? { settings[key] }
+    func setSetting(_ key: String, _ value: Any) {
+        var s = settings
+        s[key] = value
+        doc["settings"] = s
+        save()
+    }
+
+    var missions: [JSON] { (doc["missions"] as? [JSON]) ?? [] }
+    var logs: [Sortie] { ((doc["logs"] as? [JSON]) ?? []).map { Sortie(json: $0) } }
+
+    var activeMissionId: String { Util.str(doc["activeMissionId"]) }
+    var activeId: String { Util.str(doc["activeId"]) }
+
+    func mission(_ id: String) -> JSON? { missions.first { Util.str($0["id"]) == id } }
+    var activeMission: JSON? { mission(activeMissionId) }
+
+    /// The open sortie: the active one, when it belongs to the active mission.
+    var activeSortie: Sortie? {
+        guard let log = logs.first(where: { $0.id == activeId }), log.missionId == activeMissionId else { return nil }
+        return log
+    }
+
+    /// A mission's sorties, oldest first.
+    func sorties(of missionId: String) -> [Sortie] {
+        logs.filter { $0.missionId == missionId }.sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// Missions, newest first.
+    var missionsInOrder: [JSON] {
+        missions.sorted { (Util.num($0["createdAt"]) ?? 0) > (Util.num($1["createdAt"]) ?? 0) }
+    }
+
+    static func title(_ mission: JSON?) -> String {
+        let n = Util.trimmed(mission?["number"])
+        return n.isEmpty ? "Mission" : n
+    }
+
+    func label(_ log: Sortie) -> String {
+        log.label(index: sorties(of: log.missionId).firstIndex { $0.id == log.id } ?? 0)
+    }
+
+    // MARK: writing
+
+    private func setActive(mission: String, sortie: String) {
+        doc["activeMissionId"] = mission
+        doc["activeId"] = sortie
+    }
+
+    /// Keeps the active ids pointing at records that exist.
+    private func fixActive() {
+        if mission(activeMissionId) == nil {
+            let open = missionsInOrder.first { !(($0["closed"] as? Bool) ?? false) }
+            doc["activeMissionId"] = Util.str(open?["id"])
+        }
+        if activeSortie == nil { doc["activeId"] = "" }
+    }
+
+    /// Edits one sortie in place.
+    func updateLog(_ id: String, _ change: (inout JSON) -> Void) {
+        guard var list = doc["logs"] as? [JSON], let i = list.firstIndex(where: { Util.str($0["id"]) == id }) else { return }
+        change(&list[i])
+        list[i]["updatedAt"] = Util.now()
+        doc["logs"] = list
+        save()
+    }
+
+    func setLog(_ id: String, _ path: String, _ value: Any) {
+        updateLog(id) { json in
+            var d = SortieDoc(root: json)
+            d.set(path, value)
+            json = d.root
+        }
+    }
+
+    func updateMission(_ id: String, _ change: (inout JSON) -> Void) {
+        guard var list = doc["missions"] as? [JSON], let i = list.firstIndex(where: { Util.str($0["id"]) == id }) else { return }
+        change(&list[i])
+        list[i]["updatedAt"] = Util.now()
+        doc["missions"] = list
+        save()
+    }
+
+    func selectSortie(_ id: String) {
+        guard let log = logs.first(where: { $0.id == id }) else { return }
+        setActive(mission: log.missionId, sortie: log.id)
+        save()
+    }
+
+    @discardableResult
+    func addMission(number: String, symbol: String, name: String, date: String) -> JSON? {
+        let n = number.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !n.isEmpty else { return nil }
+        var m = Blank.mission()
+        m["number"] = n
+        m["symbol"] = symbol.trimmingCharacters(in: .whitespaces).uppercased()
+        m["name"] = name.trimmingCharacters(in: .whitespaces)
+        m["date"] = date.trimmingCharacters(in: .whitespaces).uppercased()
+        doc["missions"] = missions + [m]
+        setActive(mission: Util.str(m["id"]), sortie: "")
+        save()
+        return m
+    }
+
+    func setMissionClosed(_ id: String, _ closed: Bool) {
+        updateMission(id) { $0["closed"] = closed }
+        if closed && activeMissionId == id { setActive(mission: "", sortie: "") }
+        save()
+    }
+
+    func deleteMission(_ id: String) {
+        doc["logs"] = ((doc["logs"] as? [JSON]) ?? []).filter { Util.str($0["missionId"]) != id }
+        doc["missions"] = missions.filter { Util.str($0["id"]) != id }
+        if activeMissionId == id {
+            let next = missionsInOrder.first { !(($0["closed"] as? Bool) ?? false) }
+            let rest = next.map { sorties(of: Util.str($0["id"])) } ?? []
+            setActive(mission: Util.str(next?["id"]), sortie: rest.last?.id ?? "")
+        }
+        save()
+    }
+
+    func deleteLog(_ id: String) {
+        guard let log = logs.first(where: { $0.id == id }) else { return }
+        let rest = sorties(of: log.missionId).filter { $0.id != id }
+        doc["logs"] = ((doc["logs"] as? [JSON]) ?? []).filter { Util.str($0["id"]) != id }
+        if activeId == id { doc["activeId"] = rest.last?.id ?? "" }
+        save()
+    }
+
+    /// A new sortie: from the mission's last one, or a copy of `source` (its
+    /// brief, crew and search area; everything flown starts empty).
+    @discardableResult
+    func createSortie(missionId: String, values: [String: String], source: Sortie? = nil, makeCurrent: Bool = true) -> Sortie? {
+        guard mission(missionId) != nil else { return nil }
+        let siblings = sorties(of: missionId)
+        let prev = siblings.last
+        var log: JSON
+        let fresh = Blank.log(missionId: missionId)
+        if let source {
+            log = source.json
+            for key in ["id", "createdAt", "updatedAt", "closed", "closedAt", "entries", "times", "ops", "notes",
+                        "sketches", "observations", "debrief", "track"] { log[key] = fresh[key] }
+            log["missionId"] = missionId
+            log["crew"] = source.list("crew").map { m -> JSON in var m = m; m["id"] = Util.uid(); return m }
+            var signoff = fresh["signoff"] as! JSON
+            signoff["name"] = source.s("signoff.name")
+            signoff["capid"] = source.s("signoff.capid")
+            log["signoff"] = signoff
+            var sar = (log["sar"] as? JSON) ?? Blank.sar()
+            sar["actual"] = Blank.sarColumn()
+            for key in ["tracking", "effectiveness", "effectivenessScore", "visibility", "visibilityScore", "comments"] { sar[key] = "" }
+            log["sar"] = sar
+        } else {
+            log = fresh
+            if let prev {
+                for key in ["sectional", "grid", "altitude", "airspeed", "radio", "navAids", "entry", "exit", "fpl", "crewContact"] {
+                    log[key] = prev.json[key] ?? log[key]
+                }
+                log["crew"] = prev.list("crew").map { m -> JSON in var m = m; m["id"] = Util.uid(); return m }
+                var sar = log["sar"] as! JSON
+                for key in ["reporter", "reporterCapid", "areaName"] { sar[key] = prev.s("sar." + key) }
+                sar["corners"] = prev.doc.value("sar.corners") ?? sar["corners"]
+                log["sar"] = sar
+                var signoff = log["signoff"] as! JSON
+                signoff["name"] = prev.s("signoff.name")
+                signoff["capid"] = prev.s("signoff.capid")
+                log["signoff"] = signoff
+                var brief = log["brief"] as! JSON
+                for key in ["basePhone", "radioChecks", "separation", "alternates", "mtrs", "hazards", "areaOfOps"] {
+                    brief[key] = prev.s("brief." + key)
+                }
+                log["brief"] = brief
+            }
+        }
+        let up = { (k: String) in (values[k] ?? "").trimmingCharacters(in: .whitespaces).uppercased() }
+        log["sortie"] = up("number")
+        let type = (values["type"] ?? "").trimmingCharacters(in: .whitespaces)
+        log["sortieType"] = BriefCatalog.sortieTypes.contains(type) ? type : ""
+        log["aircraft"] = up("tail")
+        log["callsign"] = up("callsign")
+        log["depAirport"] = up("dep")
+        log["destAirport"] = up("dest")
+        let tail = Util.str(log["aircraft"])
+        if source == nil, let prev, tail.isEmpty || tail == prev.s("aircraft") { log["aircraftInfo"] = prev.json["aircraftInfo"] }
+        if let source, tail != source.s("aircraft") { log["aircraftInfo"] = Blank.aircraftInfo() }
+        doc["logs"] = ((doc["logs"] as? [JSON]) ?? []) + [log]
+        if makeCurrent { setActive(mission: missionId, sortie: Util.str(log["id"])) }
+        save()
+        return Sortie(json: log)
+    }
+
+    // MARK: where a sortie stands
+
+    /// Brief until a brief is entered, Fly until the flight log has entries,
+    /// Debrief until the debrief has entries, then Close.
+    func stage(_ log: Sortie) -> (label: String, tab: AppTab) {
+        let d = log.doc
+        let debriefed = Self.filled(d.value("debrief"), Blank.debrief()) || Self.filled(d.value("sar.actual"), Blank.sarColumn())
+            || ["effectiveness", "effectivenessScore", "visibility", "visibilityScore", "comments"].contains { !d.string("sar." + $0).isEmpty }
+        if debriefed { return ("Close", .close) }
+        if !log.entries.isEmpty || !log.observations.isEmpty { return ("Debrief", .debrief) }
+        if Self.filled(d.value("brief"), Blank.brief()) || !d.string("objectives").trimmingCharacters(in: .whitespaces).isEmpty { return ("Fly", .fly) }
+        return ("Brief", .brief)
+    }
+
+    /// Whether anything differs from a blank form: a filled text, a ticked box.
+    static func filled(_ value: Any?, _ blank: Any?) -> Bool {
+        if let dict = value as? JSON {
+            let b = blank as? JSON
+            return dict.contains { filled($0.value, b?[$0.key]) }
+        }
+        if let s = value as? String { return !s.trimmingCharacters(in: .whitespaces).isEmpty && s != (blank as? String) }
+        if let flag = value as? Bool { return flag != ((blank as? Bool) ?? false) }
+        return false
+    }
+}
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case missions, brief, fly, notes, sketch, debrief, close
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .missions: return "Mission"
+        case .brief: return "Brief"
+        case .fly: return "Fly"
+        case .notes: return "Notes"
+        case .sketch: return "Sketch"
+        case .debrief: return "Debrief"
+        case .close: return "Close"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .missions: return "text.book.closed"
+        case .brief: return "list.bullet.clipboard"
+        case .fly: return "airplane"
+        case .notes: return "doc.text"
+        case .sketch: return "pencil.tip"
+        case .debrief: return "checkmark.circle"
+        case .close: return "lock"
+        }
+    }
+}

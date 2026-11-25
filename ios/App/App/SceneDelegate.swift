@@ -1,4 +1,5 @@
 import UIKit
+import SwiftUI
 import Capacitor
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
@@ -8,10 +9,20 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
-        window?.rootViewController = MainViewController()   // registers MissionLogPlugin
+        if ProcessInfo.processInfo.arguments.contains("-nativeShell") {
+            // the native app, while it is being built (launch argument)
+            AppState.shared.load()
+            window?.rootViewController = UIHostingController(rootView: RootView())
+        } else {
+            window?.rootViewController = MainViewController()   // registers MissionLogPlugin
+        }
         window?.makeKeyAndVisible()
 
         SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)
+    }
+
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        AppState.shared.flush()   // a pending save is written at once
     }
 
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
