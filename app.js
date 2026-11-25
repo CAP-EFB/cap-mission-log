@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.46.0';
+const APP_VERSION = '1.47.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3128,7 +3128,7 @@ function render() {
   if (activeTab !== 'logbook' && !activeSortie()) activeTab = 'logbook';
   if (activeTab !== 'fly' && positionMap) closePositionView();
   if (activeTab !== 'notes' && noteDictation) stopNoteDictation();
-  document.documentElement.classList.toggle('page-full', activeTab === 'notes' || activeTab === 'sketch' || activeTab === 'logbook');
+  document.documentElement.classList.toggle('page-full', ['notes', 'sketch', 'logbook', 'plan'].includes(activeTab));
   if (activeTab === 'logbook') view.innerHTML = logbookView();
   else if (activeTab === 'plan') view.innerHTML = planView(log);
   else if (activeTab === 'fly') {
@@ -3781,7 +3781,104 @@ function sarColumnHTML(log, column) {
     </div>`;
 }
 
+/* ---------- Brief: sections in a split view ----------
+   Like Settings: the sections down the left, each with a ring for how much of
+   it is filled in and a line of what is there; the picked section's fields on
+   the right, with Previous and Next. The sections are the Brief's own cards,
+   cut from planSectionsHTML(), so the fields and the CAPF 104 stay as they are. */
+let briefSectionKey = '';
+let briefNavTimer = null;
+
+// How much of a section is filled in: its text fields and pickers. Tick boxes
+// are answers either way, and a crew seat's role always has one, so neither counts.
+function briefFill(el) {
+  const fields = [...el.querySelectorAll('input[data-bind]:not([type=checkbox]):not([type=radio]):not([type=hidden]), select[data-bind]:not([data-rerender]), textarea[data-bind]')];
+  const filled = fields.filter(f => String(f.value || '').trim());
+  const sub = filled.slice(0, 3).map(f => {
+    const v = f.tagName === 'SELECT' ? (f.selectedOptions[0] ? f.selectedOptions[0].textContent : f.value) : f.value;
+    return String(v).trim();
+  }).filter(v => v && !/^--/.test(v));
+  return { total: fields.length, filled: filled.length, summary: sub.join(' · ') };
+}
+
+function briefSections(log) {
+  const tpl = document.createElement('template');
+  tpl.innerHTML = planSectionsHTML(log);
+  const stack = tpl.content.querySelector('.stack');
+  return [...(stack ? stack.children : [])].filter(el => el.tagName === 'SECTION').map((el, i) => {
+    const h2 = el.querySelector('h2');
+    const title = el.id === 'sortie-card' ? 'Sortie & crew' : (h2 ? h2.textContent.trim() : 'Section ' + (i + 1));
+    return Object.assign({ key: el.id || slug(title), title, el }, briefFill(el));
+  });
+}
+
+function briefRing(fill) {
+  if (!fill.total) return '<span class="bring none" aria-hidden="true"></span>';
+  const f = fill.filled / fill.total;
+  if (f >= 1) return '<span class="bring done" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="m7 12.5 3.2 3.2L17 9" fill="none"/></svg></span>';
+  const c = 2 * Math.PI * 9;
+  const arc = f > 0 ? `<circle class="arc" cx="12" cy="12" r="9" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 12 12)"/>` : '';
+  return `<span class="bring" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="9"/>${arc}</svg></span>`;
+}
+
+function briefNavHTML(sections, cur) {
+  const counted = sections.filter(x => x.total);
+  const filled = counted.reduce((n, x) => n + x.filled, 0);
+  const total = counted.reduce((n, x) => n + x.total, 0);
+  const started = counted.filter(x => x.filled).length;
+  const pct = total ? Math.round(100 * filled / total) : 0;
+  return `<nav class="brief-nav" aria-label="Brief sections">
+      <div class="brief-progress">
+        <div class="bp-top"><strong>Brief</strong><span>${started} of ${counted.length} started</span></div>
+        <div class="bp-bar"><i style="width:${pct}%"></i></div>
+      </div>
+      <div class="brief-list">
+        ${sections.map(x => `<button type="button" class="brief-item${x === cur ? ' active' : ''}" data-act="brief-section" data-key="${esc(x.key)}">
+          ${briefRing(x)}
+          <span class="bi-text"><span class="bi-title">${esc(x.title)}</span><span class="bi-sub">${esc(x.total ? (x.summary || 'Not started') : 'Tap to open')}</span></span>
+        </button>`).join('')}
+      </div>
+    </nav>`;
+}
+
 function planView(log) {
+  const sections = briefSections(log);
+  const cur = sections.find(x => x.key === briefSectionKey) || sections[0];
+  briefSectionKey = cur.key;
+  const i = sections.indexOf(cur);
+  const prev = sections[i - 1];
+  const next = sections[i + 1];
+  return `<div class="page-fill brief-split">
+    ${briefNavHTML(sections, cur)}
+    <div class="brief-pane" id="brief-pane">
+      ${cur.el.outerHTML}
+      <div class="brief-steps">
+        ${prev ? `<button type="button" class="btn" data-act="brief-section" data-key="${esc(prev.key)}">← ${esc(prev.title)}</button>` : '<span></span>'}
+        ${next ? `<button type="button" class="btn primary" data-act="brief-section" data-key="${esc(next.key)}">Next: ${esc(next.title)} →</button>` : ''}
+      </div>
+    </div>
+  </div>`;
+}
+
+// While typing on Brief, the rings and the progress follow (the fields are
+// saved by the input handler first, so the sections are re-read from the log).
+function updateBriefNav() {
+  clearTimeout(briefNavTimer);
+  briefNavTimer = setTimeout(() => {
+    const nav = $('.brief-nav');
+    if (activeTab !== 'plan' || !nav || !activeSortie()) return;
+    const sections = briefSections(activeLog());
+    const cur = sections.find(x => x.key === briefSectionKey) || sections[0];
+    const list = nav.querySelector('.brief-list');
+    const scroll = list ? list.scrollTop : 0;
+    nav.outerHTML = briefNavHTML(sections, cur);
+    const fresh = $('.brief-nav .brief-list');
+    if (fresh) fresh.scrollTop = scroll;
+  }, 250);
+}
+
+// Every Brief section, as one page of cards (the split view picks one at a time).
+function planSectionsHTML(log) {
   const crew = log.crew;
   const sar = log.sar;
   const navRows = log.navAids.map((nav, i) => `<div class="nav-row">
@@ -7737,6 +7834,12 @@ const actions = {
   'show-missions': () => switchTab('logbook'),
   'new-mission': () => openNewMissionSheet(),
   'dup-sortie': el => duplicateSortie(el.dataset.id),
+  'brief-section': el => {
+    briefSectionKey = el.dataset.key;
+    render();
+    const pane = $('#brief-pane');
+    if (pane) pane.scrollTop = 0;
+  },
   'goto-ops': () => {
     if (activeTab !== 'fly') switchTab('fly');
     setFlyLog(true, 'full');
@@ -8222,6 +8325,7 @@ document.addEventListener('input', event => {
   if (/^(sortie|aircraft|callsign|crew\.)/.test(path)) renderStrip();
   if (path === 'notes') updateNotesMeta();
   if (/^(sar\.corners|entry|exit)\./.test(path) && !mapSaveJob) renderOfflineMapsCard();
+  if (activeTab === 'plan') updateBriefNav();
 
   save();
 });
