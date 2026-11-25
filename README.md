@@ -31,7 +31,7 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   Deliverables, Actions To Be Taken and Route Of Flight, altitude and airspeed with their restrictions,
   safety (separation, alternates, MTRs, hazards, other aircraft and ground teams), current and forecast
   weather, flight plan and risk assessment with special instructions, the briefer and FRO, the search
-  area (corners, entry and exit points, ForeFlight FPL import), offline maps, the planned column of the
+  area (corners, entry and exit points, ForeFlight FPL import), the planned column of the
   SAR worksheet (CAPF 104a), frequencies (including Air/Ground, Air/Air, base, base telephone and required
   radio checks) and nav aids.
 - **Adding and copying** — in the iPad app, Add mission and Add sortie are native form sheets in the app's
@@ -77,7 +77,7 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   zoomed in), navaids, and low-altitude reporting points and waypoints, named as the chart zooms in. The
   CAP grid is on every chart. The data comes from the FAA's Aeronautical Data Delivery Service in 1°
   squares, is kept on the iPad, refreshed after 28 days, and saved with a sortie's offline maps.
-- **Offline maps** — Brief › Offline maps saves the Sectional (and, if wanted, Topo and Terrain) around the
+- **Offline maps** — Menu › Offline maps saves the Sectional (and, if wanted, Topo and Terrain) around the
   search area, entry and exit points and ForeFlight route, 10 nm around them, in the app's own storage
   (IndexedDB, not in backups). The chart and sketch pad use saved tiles first, then the network, then a
   saved tile from a zoom level or more up, enlarged. A sectional saved more than 56 days ago is flagged

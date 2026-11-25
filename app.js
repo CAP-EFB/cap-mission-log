@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.47.1';
+const APP_VERSION = '1.47.2';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -843,7 +843,7 @@ function chartTileUrl(layer, z, x, y) {
 }
 
 /* ---------- maps saved for offline use ----------
-   Brief › Offline maps downloads the tiles around a sortie's search area,
+   Menu › Offline maps downloads the tiles around a sortie's search area,
    entry and exit points and ForeFlight route into the app's own storage. The
    chart and the sketch pad look there first, then the network, then a saved
    tile from a few zoom levels up, enlarged, so the map never goes blank where
@@ -1261,7 +1261,7 @@ function chartNoteText(layer) {
   const area = log && savedMapAreas[areaKey(log.id, layer)];
   const chart = CHART_LAYERS[layer];
   if (area) return chart.source + ' · saved for offline use ' + new Date(area.savedAt).toLocaleDateString() + ' · for reference, not navigation';
-  return chart.source + ' · for reference, not navigation · save it on Brief › Offline maps to use it with no signal';
+  return chart.source + ' · for reference, not navigation · save it on Menu › Offline maps to use it with no signal';
 }
 
 function offlineMapsInner(log) {
@@ -1304,11 +1304,17 @@ function offlineMapsInner(log) {
     </div>${rows}`;
 }
 
-function offlineMapsCardHTML(log) {
-  return `<section class="card" id="offline-maps">
-      <div class="card-head"><div class="head-left"><h2>Offline maps</h2></div></div>
-      <div id="offline-maps-body">${offlineMapsInner(log)}</div>
-    </section>`;
+// Offline maps, from the Menu: the current sortie's area, in a sheet.
+function offlineMapsSheet() {
+  const log = activeSortie();
+  if (!log) { closeSheet(); toast('Open a sortie first · its search area decides the maps'); return; }
+  const mission = missionOf(log);
+  openSheet({
+    title: 'Offline maps',
+    sub: sortieLabel(log, missionSorties(log).indexOf(log)) + ' · ' + missionTitle(mission),
+    body: `<div id="offline-maps-body">${offlineMapsInner(log)}</div>`,
+    footer: `<button type="button" class="btn primary" data-close>Done</button>`
+  });
 }
 
 // Repaint the card in place (it changes while a download runs).
@@ -4044,7 +4050,6 @@ function planSectionsHTML(log) {
       </div>
     </section>
 
-    ${offlineMapsCardHTML(log)}
 
     <section class="card">
       <div class="card-head">
@@ -6276,6 +6281,10 @@ function menuSheet() {
 
       <div class="sheet-section">
         <div class="menu-list">
+          <button type="button" class="menu-item" data-act="offline-maps">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 4-6 2.5v13.5l6-2.5 6 2.5 6-2.5V4l-6 2.5Z"/><path d="M9 4v13.5M15 6.5V20"/></svg>
+            <span>Offline maps<span class="mi-sub">Save the charts around this sortie's area to use with no signal</span></span>
+          </button>
           <button type="button" class="menu-item" data-act="settings">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09A1.7 1.7 0 0 0 15 4.6a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.12.63.66 1.1 1.3 1.1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1Z"/></svg>
             <span>Settings<span class="mi-sub">Theme, GPS, screen awake</span></span>
@@ -6391,7 +6400,7 @@ function helpSheet() {
             <span><strong>Sketch pad</strong><span class="mi-sub">Draw with a finger or Apple Pencil. Pick a background (grid, plain, or the sectional, topographic or terrain map around the search area), and add pages, all from the tools in the header. In the iPad app, Apple's palette has the pens, eraser, lasso and ruler; pinch to zoom.</span></span>
           </div>
           <div class="menu-item" style="cursor:default">
-            <span><strong>Offline maps</strong><span class="mi-sub">Before you leave, open Brief › Offline maps and tap Save. The sectional (and Topo or Terrain if you want them) around the search area, entry and exit points and ForeFlight route is kept on the iPad, so the chart and the sketch pad show it with no signal. Save the sectional again when it is more than 56 days old.</span></span>
+            <span><strong>Offline maps</strong><span class="mi-sub">Before you leave, open Menu › Offline maps and tap Save. The sectional (and Topo or Terrain if you want them) around the search area, entry and exit points and ForeFlight route is kept on the iPad, so the chart and the sketch pad show it with no signal. Save the sectional again when it is more than 56 days old.</span></span>
           </div>
         </div>
         <p class="sheet-note" style="margin-top:10px">
@@ -8099,6 +8108,7 @@ const actions = {
   'del-log': () => deleteLog(),
   'menu': () => menuSheet(),
   'settings': () => settingsSheet(),
+  'offline-maps': () => { closeSheet(); offlineMapsSheet(); },
   'help': () => helpSheet(),
   'terms': () => termsSheet(false),
   'accept-terms': () => acceptTerms(),
