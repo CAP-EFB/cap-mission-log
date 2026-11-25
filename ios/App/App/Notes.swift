@@ -172,6 +172,7 @@ struct NotesTextView: UIViewRepresentable {
         tv.text = text
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.delegate = context.coordinator
+        tap.cancelsTouchesInView = false   // taps in the text are the text view's: placing the cursor, selecting
         tv.addGestureRecognizer(tap)
         editor.view = tv
         return tv
@@ -210,6 +211,13 @@ struct NotesTextView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        /// Only a tap below the last line is ours; anywhere in the text it never starts.
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard let tv = g.view as? UITextView, let font = tv.font else { return false }
+            let used = tv.layoutManager.usedRect(for: tv.textContainer).maxY + tv.textContainerInset.top
+            return g.location(in: tv).y > used + font.lineHeight
+        }
     }
 }
 
