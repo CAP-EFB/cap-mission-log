@@ -6,8 +6,8 @@ import SwiftUI
 
 // MARK: - The drum counter
 
-/// Number wheels: whole hours white on black (at least four), tenths and
-/// hundredths black on white (at least one). Wheels not yet typed show faint zeros.
+/// Number wheels: whole hours white on black (at least four), tenths black on
+/// white (one). Wheels not yet typed show faint zeros.
 struct DrumCounter: View {
     let value: String
     var height: CGFloat = 24
@@ -15,7 +15,7 @@ struct DrumCounter: View {
 
     private var drums: (whole: [(String, Bool)], tenths: [(String, Bool)]) {
         let parts = value.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        let whole = parts.first ?? "", frac = parts.count > 1 ? parts[1] : ""
+        let whole = parts.first ?? "", frac = String((parts.count > 1 ? parts[1] : "").prefix(1))   // one tenths wheel
         let w = Array(repeating: ("0", true), count: max(0, 4 - whole.count)) + whole.map { (String($0), false) }
         let f = frac.map { (String($0), false) } + Array(repeating: ("0", true), count: max(0, 1 - frac.count))
         return (w, f)
@@ -202,6 +202,8 @@ struct MeterPad: View {
     @State private var index = 0
     @State private var fresh = true   // a suggested reading: the first digit replaces it
     @State private var problem = ""
+    @State private var edited = false   // something was typed
+    @State private var closed = false   // Save or Cancel/Skip was tapped
 
     var body: some View {
         VStack(spacing: 10) {
@@ -242,7 +244,7 @@ struct MeterPad: View {
             Text(readings.contains { $0.label == "Tach" } ? "On G1000 aircraft tach is ENG HOURS (ENGINE, then SYSTEM)." : "Type the reading, or adjust it with ±0.1.")
                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack {
-                Button(cancelLabel) { done(nil) }.glassButton()
+                Button(cancelLabel) { closed = true; done(nil) }.glassButton()
                 Spacer()
                 if index + 1 < readings.count {
                     Button("Next: " + readings[index + 1].label.lowercased()) { index += 1; fresh = true }.glassButton(prominent: true)
@@ -254,6 +256,12 @@ struct MeterPad: View {
         .padding(16)
         .frame(width: readings.count > 1 ? 340 : 260)
         .onAppear { values = readings.map(\.value); fresh = true }
+        // closed by tapping outside: what was typed is kept, as long as it is a reading
+        .onDisappear {
+            guard !closed, edited else { return }
+            let clean = cleaned
+            if !clean.contains(where: { !$0.isEmpty && Double($0) == nil }) { done(clean) }
+        }
     }
 
     private func value(_ i: Int) -> String { i < values.count ? values[i] : readings[i].value }
@@ -267,26 +275,32 @@ struct MeterPad: View {
         switch k {
         case "+0.1", "−0.1":
             guard let n = Double(value) else { return }
-            value = String(format: "%.\(max(1, decimals))f", max(0, n + (k == "+0.1" ? 0.1 : -0.1)))
+            value = String(format: "%.1f", max(0, n + (k == "+0.1" ? 0.1 : -0.1)))
         case "Clear": value = ""
         case "⌫": if !value.isEmpty { value.removeLast() }
         case ".":
             if fresh || value.isEmpty { value = "0." } else if !value.contains(".") { value += "." }
         default:
             if fresh { value = k }
-            else if value.count < 8 && !(value.contains(".") && decimals >= 2) { value += k }
+            else if value.count < 8 && !(value.contains(".") && decimals >= 1) { value += k }   // hour meters count tenths
         }
         fresh = false
+        edited = true
         values[index] = value
     }
 
+    private var cleaned: [String] {
+        values.map { v -> String in var t = v.trimmingCharacters(in: .whitespaces); if t.hasSuffix(".") { t.removeLast() }; return t }
+    }
+
     private func save() {
-        let clean = values.map { v -> String in var t = v.trimmingCharacters(in: .whitespaces); if t.hasSuffix(".") { t.removeLast() }; return t }
+        let clean = cleaned
         if let bad = clean.indices.first(where: { !clean[$0].isEmpty && Double(clean[$0]) == nil }) {
             problem = "Enter a valid " + readings[bad].label.lowercased() + " reading"
             index = bad
             return
         }
+        closed = true
         done(clean)
     }
 }
