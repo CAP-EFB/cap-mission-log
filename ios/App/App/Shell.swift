@@ -123,11 +123,10 @@ struct RootView: View {
                     Text(app.saveStatus).font(.caption2).foregroundStyle(.white.opacity(0.6))
                 }
             }
-            HStack(spacing: 8) {
-                headerButton("printer", "Print or save PDF") { Actions.print() }
+            HStack(spacing: 4) {
+                headerButton("square.and.arrow.up", "Share the mission log PDF") { Actions.print() }
                 headerButton("line.3.horizontal", "Menu") { Actions.menu() }
             }
-            .glassGroup()
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -142,11 +141,11 @@ struct RootView: View {
 
     private func headerButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 42, height: 42).glass(in: Circle(), interactive: true)
+            // plain white on the navy bar: glass reads as a grey blob there
+            Image(systemName: icon).font(.system(size: 19, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .environment(\.colorScheme, .dark)
         .accessibilityLabel(label)
     }
 
