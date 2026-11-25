@@ -154,6 +154,10 @@ enum BriefRow {
     case info(label: String, value: String)
     case button(label: String, icon: String, action: String, arg: String = "", destructive: Bool = false)
     case buttons([(label: String, action: String, arg: String)])
+    /// A checkpoint: its time (HHMM Z), a Now button, and its Hobbs reading.
+    case timeRow(key: String, label: String)
+    /// A text with a Now button that stamps the time ("time") or day and time ("datetime").
+    case stamp(path: String, label: String, placeholder: String, kind: String)
 
     /// The path a filled-in ring counts, when it counts.
     var counted: String? {
@@ -162,6 +166,8 @@ enum BriefRow {
         case let .area(path, _, _): return path
         case let .choice(path, _, _): return path
         case let .select(path, _, _, counts): return counts ? path : nil
+        case let .timeRow(key, _): return "times.\(key).time"
+        case let .stamp(path, _, _, _): return path
         default: return nil
         }
     }
@@ -420,7 +426,9 @@ final class BriefModel: ObservableObject {
     private var toastWork: DispatchWorkItem?
     private var undo: (() -> Void)?
 
-    var sections: [BriefSection] { BriefCatalog.sections(doc, hasPlan: hasPlan) }
+    var title = "Brief"
+    var catalog: (SortieDoc, Bool) -> [BriefSection] = BriefCatalog.sections
+    var sections: [BriefSection] { catalog(doc, hasPlan) }
 
     func apply(doc newDoc: [String: Any], dark: Bool, current: String, hasPlan: Bool) {
         doc = SortieDoc(root: newDoc)
@@ -570,7 +578,7 @@ struct BriefScreen: View {
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Brief").font(.title2.weight(.heavy)).foregroundStyle(c.text)
+                    Text(model.title).font(.title2.weight(.heavy)).foregroundStyle(c.text)
                     Spacer()
                     Text("\(started) of \(counted.count) started").font(.footnote.weight(.semibold)).foregroundStyle(c.muted)
                 }
@@ -771,6 +779,35 @@ struct BriefScreen: View {
                 focus = nil
                 if action == "del-log" { confirmDelete = true } else { model.action(action, arg) }
             } label: { Label(label, systemImage: icon) }
+        case let .timeRow(key, label):
+            let tPath = "times.\(key).time", hPath = "times.\(key).hobbs"
+            HStack(spacing: 12) {
+                Text(label).foregroundStyle(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                TextField("HHMM", text: model.text(tPath))
+                    .keyboardType(.numberPad).monospacedDigit().multilineTextAlignment(.trailing)
+                    .foregroundStyle(c.blue).frame(width: 64)
+                    .focused($focus, equals: tPath)
+                    .onAppear { norms[tPath] = .time }
+                Text("Z").foregroundStyle(c.muted)
+                Button("Now") { focus = nil; model.set(tPath, Zulu.now()) }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+                TextField("Hobbs", text: model.text(hPath))
+                    .keyboardType(.decimalPad).monospacedDigit().multilineTextAlignment(.trailing)
+                    .foregroundStyle(c.blue).frame(width: 84)
+                    .focused($focus, equals: hPath)
+            }
+        case let .stamp(path, label, placeholder, kind):
+            HStack {
+                Text(label).foregroundStyle(c.text)
+                Spacer(minLength: 16)
+                TextField(placeholder, text: model.text(path))
+                    .multilineTextAlignment(.trailing).monospacedDigit()
+                    .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                    .foregroundStyle(c.blue)
+                    .focused($focus, equals: path)
+                Button("Now") { focus = nil; model.set(path, kind == "time" ? Zulu.now() : Zulu.dateTime()) }
+                    .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+            }
         case let .buttons(items):
             FlowLayout(spacing: 8) {
                 ForEach(items.indices, id: \.self) { i in

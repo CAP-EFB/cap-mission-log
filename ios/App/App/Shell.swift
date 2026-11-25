@@ -43,6 +43,7 @@ struct RootView: View {
     @State private var showSorties = false
     @StateObject private var missionsModel = MissionsModel()
     @StateObject private var brief = BriefModel()
+    @StateObject private var debrief = BriefModel()
     @StateObject private var toast = Toaster.shared
 
     private var isDark: Bool {
@@ -148,9 +149,20 @@ struct RootView: View {
             BriefScreen(model: brief)
                 .onAppear(perform: loadBrief)
                 .onChange(of: app.activeId) { _ in loadBrief() }
+        case .debrief:
+            BriefScreen(model: debrief)
+                .onAppear(perform: loadDebrief)
+                .onChange(of: app.activeId) { _ in loadDebrief() }
+        case .close:
+            CloseScreen(dark: isDark)
         default:
             Pending(title: tab.title, c: c)
         }
+    }
+
+    private func loadDebrief() {
+        guard let log = app.activeSortie else { return }
+        debrief.apply(doc: log.json, dark: isDark, current: debrief.current, hasPlan: false)
     }
 
     private func loadBrief() {
@@ -187,12 +199,31 @@ struct RootView: View {
     // MARK: wiring the reused screens to the data
 
     private func wire() {
+        #if DEBUG
+        // "-tab debrief" opens a tab at launch (for checking screens on the simulator)
+        if let start = UserDefaults.standard.string(forKey: "tab"), let t = AppTab(rawValue: start) { tab = t }
+        #endif
         missionsModel.send = { act, id in Actions.missions(act, id, open: { tab = $0 }) }
         brief.send = { data in
             guard let log = app.activeSortie else { return }
             switch Util.str(data["act"]) {
             case "set": app.setLog(log.id, Util.str(data["path"]), data["value"] ?? "")
             case "action": Actions.brief(Util.str(data["name"]), log: log)
+            default: break
+            }
+        }
+        debrief.title = "Debrief"
+        debrief.current = "times"
+        debrief.catalog = DebriefCatalog.sections
+        debrief.send = { data in
+            guard let log = app.activeSortie else { return }
+            switch Util.str(data["act"]) {
+            case "set":
+                app.setLogField(log.id, Util.str(data["path"]), data["value"] ?? "")
+                loadDebrief()   // the totals follow the times and meters
+            case "action":
+                let name = Util.str(data["name"])
+                if name == "track-map" { tab = .fly } else { Actions.brief(name, log: log) }
             default: break
             }
         }
@@ -434,5 +465,6 @@ enum Actions {
     }
 
     static func print() { Toaster.shared.show("PDF export is moving to the native app") }
+    static func capf104() { Toaster.shared.show("The CAPF 104 is moving to the native app") }
     static func menu() { Toaster.shared.show("The menu is moving to the native app") }
 }

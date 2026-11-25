@@ -139,6 +139,21 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Like setLog; a checkpoint time or Hobbs also updates its entry on the timeline.
+    func setLogField(_ id: String, _ path: String, _ value: Any) {
+        updateLog(id) { json in
+            var d = SortieDoc(root: json)
+            d.set(path, value)
+            let parts = path.split(separator: ".").map(String.init)
+            if parts.count == 3, parts[0] == "times", ["time", "hobbs"].contains(parts[2]),
+               let kind = Lists.timeDefs.first(where: { $0.key == parts[1] })?.kind,
+               let i = d.list("entries").firstIndex(where: { Util.str($0["kind"]) == kind }) {
+                d.set("entries.\(i).\(parts[2])", value)
+            }
+            json = d.root
+        }
+    }
+
     func updateMission(_ id: String, _ change: (inout JSON) -> Void) {
         guard var list = doc["missions"] as? [JSON], let i = list.firstIndex(where: { Util.str($0["id"]) == id }) else { return }
         change(&list[i])
