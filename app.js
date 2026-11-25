@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.43.3';
+const APP_VERSION = '1.43.4';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3454,6 +3454,14 @@ function selectMission(id) {
 const MISSIONS_ACTIONS = {
   selectMission: id => { selectMission(id); render(); },
   openSortie: id => switchLog(id),
+  selectSortie: id => {
+    const log = state.logs.find(l => l.id === id);
+    if (!log) return;
+    state.activeMissionId = log.missionId;
+    state.activeId = log.id;
+    save();
+    render();
+  },
   copySortie: id => duplicateSortie(id),
   deleteSortie: id => deleteLog(id, true),
   addMission: () => openNewMissionSheet(),

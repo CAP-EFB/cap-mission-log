@@ -15,7 +15,7 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   newest first. Tapping a mission makes it the current one (tagged Current) and opens it to its air
   sorties, with + Add sortie, Mission details and Close/Reopen; tapping it again folds it away. A sortie
   row shows Flying, Signed or Closed. Totals (missions, sorties, Hobbs, tracked distance) have their own
-  card. Tapping a sortie opens its Brief. The sortie name in the header switches between the mission's sorties and stays on the same tab. The +
+  card. Tapping a sortie makes it current; Open on the current-mission card (or Open in a sortie's long-press menu) goes into it. The sortie name in the header switches between the mission's sorties and stays on the same tab. The +
   button adds a mission from WMIRS (number required; symbol, name and date optional). Mission
   details can close a mission once it is closed in WMIRS.
 - **Adding a sortie** — the WMIRS Air Sortie Add/Edit fields: Sortie No. (the next one is suggested),

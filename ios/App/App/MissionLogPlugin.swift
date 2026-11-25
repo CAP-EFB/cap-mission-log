@@ -1470,7 +1470,8 @@ struct MissionsScreen: View {
     }
 
     @ViewBuilder private func sortieRow(_ s: MissionsData.Sortie, in m: MissionsData.Mission) -> some View {
-        Button { model.send("openSortie", s.id) } label: {
+        // a tap makes the sortie current; Open (on the card, or long-press) goes into it
+        Button { if !s.current { model.send("selectSortie", s.id) } } label: {
             HStack(spacing: 12) {
                 statusIcon(s.status, size: 34)
                 VStack(alignment: .leading, spacing: 3) {
@@ -1492,7 +1493,6 @@ struct MissionsScreen: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.6))
             }
             .padding(.vertical, 3)
             .contentShape(Rectangle())
