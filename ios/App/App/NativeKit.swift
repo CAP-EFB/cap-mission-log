@@ -214,8 +214,10 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         layoutUnderlay()
     }
 
+    private var shownBackground = ""
     func setBackground(_ dataURL: String) {
-        guard !dataURL.isEmpty else { return }
+        guard !dataURL.isEmpty, dataURL != shownBackground else { return }   // the same paper: left as it is
+        shownBackground = dataURL
         let base64 = dataURL.components(separatedBy: ",").last ?? ""
         if let data = Data(base64Encoded: base64), let image = UIImage(data: data) {
             underlay.image = image

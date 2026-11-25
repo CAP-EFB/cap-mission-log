@@ -25,26 +25,43 @@ enum Sketches {
         ((page["layers"] as? JSON)?[key] as? Bool) ?? (ChartLayer(rawValue: Util.str(page["bg"])) != nil && key != "track")
     }
 
+    /// What is drawn on each sketch map now (layer → what it was drawn from), so an update
+    /// touches only a layer that changed: re-adding them all made the chart redraw (flicker).
+    private static var drawn: [ObjectIdentifier: [String: String]] = [:]
+    static func forget(_ map: MKMapView) { drawn[ObjectIdentifier(map)] = nil }
+
     /// The CAP grid, the search area and flight plan, and the flight track on a map page, as chosen.
     static func applyLayers(_ page: JSON, log: Sortie, to map: MKMapView) {
-        map.overlays.filter { $0 is CapGridOverlay || ["area", "route", "track"].contains(($0 as? MKShape)?.title ?? "") }
-            .forEach { map.removeOverlay($0) }
-        if layerOn(page, "capGrid") { map.addOverlay(CapGridOverlay(), level: .aboveLabels) }
-        if layerOn(page, "plan") {
-            let box = FlyMap.corners(log)
-            if box.count == 4 { let a = MKPolygon(coordinates: box, count: 4); a.title = "area"; map.addOverlay(a, level: .aboveLabels) }
-            if let fpl = log.json["fpl"] as? JSON, let points = fpl["points"] as? [[Any]] {
-                let route = points.compactMap { p -> CLLocationCoordinate2D? in
-                    guard p.count >= 2, let a = Util.num(p[0]), let b = Util.num(p[1]) else { return nil }
-                    return .init(latitude: a, longitude: b)
-                }
-                if route.count > 1 { let l = MKPolyline(coordinates: route, count: route.count); l.title = "route"; map.addOverlay(l, level: .aboveLabels) }
-            }
+        var now = drawn[ObjectIdentifier(map)] ?? [:]
+        func set(_ key: String, _ titles: [String], _ sig: String?, _ make: () -> [MKOverlay]) {
+            guard now[key] != sig else { return }
+            map.overlays.filter { o in key == "capGrid" ? o is CapGridOverlay : titles.contains((o as? MKShape)?.title ?? "") }
+                .forEach { map.removeOverlay($0) }
+            if sig != nil { make().forEach { map.addOverlay($0, level: .aboveLabels) } }
+            now[key] = sig
         }
-        if layerOn(page, "track") {
-            let track = log.track.filter { $0.count >= 3 }.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[2]) }
-            if track.count > 1 { let l = MKPolyline(coordinates: track, count: track.count); l.title = "track"; map.addOverlay(l, level: .aboveLabels) }
+        set("capGrid", [], layerOn(page, "capGrid") ? "on" : nil) { [CapGridOverlay()] }
+
+        let box = FlyMap.corners(log)
+        let route = ((log.json["fpl"] as? JSON)?["points"] as? [[Any]] ?? []).compactMap { p -> CLLocationCoordinate2D? in
+            guard p.count >= 2, let a = Util.num(p[0]), let b = Util.num(p[1]) else { return nil }
+            return .init(latitude: a, longitude: b)
         }
+        let planSig = (box + route).map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }.joined(separator: ";")
+        set("plan", ["area", "route"], layerOn(page, "plan") ? planSig : nil) {
+            var out: [MKOverlay] = []
+            if box.count == 4 { let a = MKPolygon(coordinates: box, count: 4); a.title = "area"; out.append(a) }
+            if route.count > 1 { let l = MKPolyline(coordinates: route, count: route.count); l.title = "route"; out.append(l) }
+            return out
+        }
+
+        let track = log.track.filter { $0.count >= 3 }.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[2]) }
+        set("track", ["track"], layerOn(page, "track") ? "\(track.count)" : nil) {
+            guard track.count > 1 else { return [] }
+            let l = MKPolyline(coordinates: track, count: track.count); l.title = "track"
+            return [l]
+        }
+        drawn[ObjectIdentifier(map)] = now
     }
 
     // MARK: strokes, for crew sync
@@ -361,6 +378,7 @@ struct SketchHost: UIViewRepresentable {
                     }
                     if pts.count > 1 { map.addOverlay(MKPolyline(coordinates: pts, count: pts.count), level: .aboveLabels) }
                 }
+                Sketches.forget(map)   // a new map has nothing drawn yet
                 box.insertSubview(map, at: 0)
             }
             if model.map !== map { model.map = map }
