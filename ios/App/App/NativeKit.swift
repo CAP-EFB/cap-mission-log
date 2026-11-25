@@ -227,7 +227,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         view.isHidden = !visible
         if visible { view.becomeFirstResponder() } else { view.resignFirstResponder() }
         if #available(iOS 14.0, *), let picker = toolPicker as? PKToolPicker {
-            picker.setVisible(visible, forFirstResponder: view)
+            picker.setVisible(visible && !paletteHeld, forFirstResponder: view)
         }
         if visible {
             letTapsThrough(view.window)
@@ -235,8 +235,12 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         }
     }
 
+    /// Hidden while something of ours is open over the page: page updates in the meantime keep it hidden.
+    private var paletteHeld = false
+
     /// Hides or shows Apple's tool palette without leaving the page (the canvas stays first responder).
     func setPalette(_ visible: Bool) {
+        paletteHeld = !visible
         guard let view = canvas, #available(iOS 14.0, *), let picker = toolPicker as? PKToolPicker else { return }
         picker.setVisible(visible, forFirstResponder: view)
         if visible { view.becomeFirstResponder() }
@@ -255,6 +259,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
 
     func hide() {
         flush()
+        paletteHeld = false
         setVisible(false)
         canvas?.removeFromSuperview()
         pageId = ""
