@@ -16,7 +16,7 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   entered, Fly until the flight log has entries, Debrief until the debrief has entries, then Close. Below, Open and Closed missions, newest first. Tapping a mission
   only opens it to its air sorties; tapping a sortie, or adding one, makes it current. Swipe a sortie for
   Copy and Delete; long-press a mission for Mission details, Add sortie and Close/Reopen. A sortie row
-  shows Flying, Signed or Closed. The sortie name in the header switches between the mission's sorties and stays on the same tab. The +
+  shows Flying, Signed or Closed. The sortie name in the header opens a native popover to pick the mission's current sortie; it stays on the same tab. The +
   button adds a mission from WMIRS (number required; symbol, name and date optional). Mission
   details can close a mission once it is closed in WMIRS.
 - **Adding a sortie** — the WMIRS Air Sortie Add/Edit fields: Sortie No. (the next one is suggested),
@@ -33,8 +33,8 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   SAR worksheet (CAPF 104a), frequencies (including Air/Ground, Air/Air, base, base telephone and required
   radio checks) and nav aids.
 - **Adding and copying** — in the iPad app, Add mission and Add sortie are native form sheets in the app's
-  colours (a centred card the keyboard does not push around). Copy (beside each sortie on Missions, on
-  Brief, and in the header's sortie menu) adds a copy straight away, with the next number, without a
+  colours (a centred card the keyboard does not push around). Copy (a sortie's swipe or long-press on
+  Missions, and on Brief) adds a copy straight away, with the next number, without a
   form and without leaving the page: the whole brief, crew, aircraft, frequencies, nav aids and search
   area; checkpoints, times, observations, notes, sketches, the track and the debrief start empty. The open
   sortie is tagged Current in every sortie list.

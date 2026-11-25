@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.44.1';
+const APP_VERSION = '1.45.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -2932,9 +2932,15 @@ function systemPrefersDark() {
   return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
 }
 
+// Whether the app shows dark: the Appearance setting, or the iPad's under Auto.
+function appDark() {
+  const theme = (state && state.settings.theme) || 'auto';
+  return theme === 'dark' || (theme === 'auto' && systemPrefersDark());
+}
+
 function applyTheme() {
   const theme = (state && state.settings.theme) || 'auto';
-  const dark = theme === 'dark' || (theme === 'auto' && systemPrefersDark());
+  const dark = appDark();
 
   if (theme === 'auto') {
     if (dark) document.documentElement.setAttribute('data-theme', 'dark');
@@ -3375,9 +3381,8 @@ function logbookView() {
 /* The native Missions list: what it shows, sent as JSON each time the page
    renders, and what its taps do. */
 function missionsData() {
-  const theme = state.settings.theme || 'auto';
   return {
-    dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
+    dark: appDark(),
     missions: missionsInOrder().map(mission => {
       const sorties = missionSorties(mission.id);
       const missionHobbs = sorties.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
@@ -3515,12 +3520,11 @@ function missionFieldsHTML(values, bind) {
 // Adding a mission: its WMIRS number (required), symbol, name, date and base.
 function openNewMissionSheet() {
   // a native form sheet: a centred card that iPadOS keeps clear of the keyboard
-  const theme = state.settings.theme || 'auto';
   Native.MissionLog.nativeForm({
     title: 'Add mission',
     subtitle: 'From WMIRS',
     icon: 'text.book.closed',   // the Mission tab's book
-    dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
+    dark: appDark(),
     saveLabel: 'Add',
     note: 'Only the mission number is required. The rest can be added later.',
     fields: [
@@ -3585,11 +3589,6 @@ function addMission(values) {
   toast('Mission ' + value + ' added · now add its first sortie');
 }
 
-// The one tag for "the mission or sortie the other tabs are about".
-function currentTag() {
-  return '<span class="current-tag">Current</span>';
-}
-
 // Whether anything differs from a blank form: a filled text, a ticked box.
 function filledIn(value, blank) {
   if (value && typeof value === 'object') {
@@ -3621,20 +3620,14 @@ function sortieStatus(l) {
   return '';
 }
 
-function sortieCardRowHTML(l, index) {
+// One line about a sortie: type, aircraft, times, entries logged, crew.
+function sortieMeta(l) {
   const crew = crewInOrder(l).map(m => m.name).filter(Boolean);
   const times = l.times.engineStart.time
     ? fmtZ(l.times.engineStart.time) + (l.times.shutDown.time ? '–' + fmtZ(l.times.shutDown.time) : ' →')
     : 'not flown yet';
-  const status = sortieStatus(l);
-  const signed = status ? `<span class="sortie-signed${status === 'Flying' ? ' flying' : ''}">${status}</span>` : '';
-  const meta = [l.sortieType, (l.aircraft || 'no tail') + (l.callsign ? ' · ' + l.callsign : ''), times,
-    (l.entries.length + l.observations.length) + ' logged', crew.join(', '),
-    l.receivedFrom ? 'from ' + l.receivedFrom : ''].filter(Boolean).join(' · ');
-  return `<button type="button" class="log-row sortie-row ${l.id === state.activeId ? 'active' : ''}" data-act="switch-log" data-id="${esc(l.id)}">
-    <span class="log-name">${esc(sortieLabel(l, index))} ${signed}${l.id === state.activeId ? currentTag() : ''}</span>
-    <span class="log-meta">${esc(meta)}</span>
-  </button>`;
+  return [l.sortieType, (l.aircraft || 'no tail') + (l.callsign ? ' · ' + l.callsign : ''), times,
+    (l.entries.length + l.observations.length) + ' logged', crew.join(', ')].filter(Boolean).join(' · ');
 }
 
 function selectInput(path, value, options, label) {
@@ -3668,11 +3661,10 @@ function openAddSortieSheet(missionId) {
   const note = 'As in WMIRS. ' + (prev ? 'Crew, frequencies, nav aids and the search area are copied from ' + fromName + '.' : 'Crew, frequencies and the search area are set up on Brief.');
   const title = 'Add sortie';
   const sub = missionTitle(mission) + (mission.symbol ? ' / ' + mission.symbol : '');
-  const theme = state.settings.theme || 'auto';
   Native.MissionLog.nativeForm({
     title, subtitle: sub,
     icon: 'list.bullet.clipboard',   // the Brief tab's clipboard
-    dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
+    dark: appDark(),
     saveLabel: 'Add',
     note,
     fields: [
@@ -6645,19 +6637,28 @@ function deleteLog(id, confirmed) {
   toast('Sortie deleted');
 }
 
-// Header: switch to another sortie of this mission, or add one.
-function sortieSheet() {
+// Header: pick the current sortie of this mission from a native popover under
+// the sortie name. Switching keeps the tab.
+function sortieSheet(anchor) {
   const log = activeSortie();
   if (!log) return;
+  const mission = missionOf(log);
   const sorties = missionSorties(log);
-  openSheet({
-    title: 'Sorties',
-    sub: missionTitle(missionOf(log)) + ' · ' + sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
-    body: `<div class="log-list" data-keep-tab>${sorties.map(sortieCardRowHTML).join('')}</div>`,
-    footer: `<button type="button" class="btn" data-close>Cancel</button>
-      <button type="button" class="btn" data-act="dup-sortie">Copy ${esc(sortieLabel(log, sorties.indexOf(log)))}</button>
-      <button type="button" class="btn primary" data-act="add-sortie">+ Add sortie</button>`
-  });
+  const el = anchor || $('[data-act="sortie-menu"]');
+  const r = el ? el.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+  Native.MissionLog.sortiePicker({
+    x: r.left, y: r.top, width: r.width, height: r.height,
+    data: JSON.stringify({
+      dark: appDark(),
+      title: 'Sorties',
+      subtitle: missionTitle(mission) + ' · ' + sorties.length + ' sortie' + (sorties.length === 1 ? '' : 's'),
+      sorties: sorties.map((l, i) => ({
+        id: l.id, label: sortieLabel(l, i), meta: sortieMeta(l), status: sortieStatus(l), current: l.id === log.id
+      }))
+    })
+  }).then(result => {
+    if (result && result.id && result.id !== log.id) switchLog(result.id, true);
+  }).catch(err => console.warn('[sorties]', err));
 }
 
 function slug(value) {
@@ -7984,7 +7985,6 @@ const actions = {
     save();
     render();
   },
-  'switch-log': el => switchLog(el.dataset.id, !!el.closest('[data-keep-tab]')),
   'new-log': () => createLog(),
   'add-sortie': () => addSortie(),
   'add-crew': el => {
@@ -8010,7 +8010,7 @@ const actions = {
     });
   },
   'send-sortie': () => exportSortie(),
-  'sortie-menu': () => sortieSheet(),
+  'sortie-menu': el => sortieSheet(el),
   'close-sortie': () => closeSortie(),
   'reopen-sortie': () => {
     const log = activeSortie();

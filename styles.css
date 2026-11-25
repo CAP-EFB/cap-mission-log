@@ -1195,24 +1195,6 @@ a.menu-item { text-decoration: none; }
 .menu-item .mi-sub { display: block; font-size: 12px; color: var(--muted); font-weight: 400; margin-top: 1px; }
 .menu-item.danger { color: var(--red); }
 .menu-item.danger svg { color: var(--red); }
-
-.log-list { display: flex; flex-direction: column; gap: 7px; margin-bottom: 10px; }
-.log-row {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  width: 100%;
-  padding: 11px 13px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--card-2);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-.log-row.active { border-color: var(--blue); background: var(--blue-soft); }
-.sortie-row { padding-left: 16px; }
 .sortie-signed {
   margin-left: 6px; padding: 1px 7px; border-radius: 999px;
   background: var(--green-soft); color: var(--green); font-size: 11px; font-weight: 700;
@@ -1253,8 +1235,6 @@ a.menu-item { text-decoration: none; }
   padding: 4px 2px;
   cursor: pointer;
 }
-.log-name { font-size: 14.5px; font-weight: 650; }
-.log-meta { font-size: 11.5px; color: var(--muted); }
 
 .seg {
   display: inline-flex;
@@ -1867,11 +1847,6 @@ html.page-full .toast.show { transform: translate(-50%, 0); }
 
 /* the Missions tab: the native list is drawn over this box, edge to edge */
 .page-fill.missions-fill { padding: 0; }
-.current-tag {
-  display: inline-block; vertical-align: 2px; margin-left: 8px; padding: 1px 8px; border-radius: 999px;
-  background: var(--blue); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: .03em; line-height: 1.5;
-}
-.sortie-signed.flying { background: var(--blue-soft); color: var(--blue); }
 
 /* WMIRS fields: long text boxes with WMIRS's character limit, closed missions */
 .text-field + .text-field { margin-top: 12px; }

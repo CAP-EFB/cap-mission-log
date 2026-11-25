@@ -44,7 +44,8 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "missionsFrame", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "missionsVisible", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "missionsHide", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "missionsToast", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "missionsToast", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "sortiePicker", returnType: CAPPluginReturnPromise)
     ]
 
     /// A native form sheet: text fields and dates, with Cancel and a save
@@ -122,6 +123,42 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func missionsToast(_ call: CAPPluginCall) {
         let text = call.getString("text") ?? ""
         DispatchQueue.main.async { MissionsPanel.shared.model.flash(text); call.resolve() }
+    }
+
+    /// The header's sortie selector: a popover under the sortie name listing
+    /// the mission's sorties. Resolves {id} of the one picked, or {} when dismissed.
+    private var pickerDelegate: SortiePickerDelegate?
+
+    @objc func sortiePicker(_ call: CAPPluginCall) {
+        let frame = rect(call)
+        guard let json = call.getString("data")?.data(using: .utf8),
+              let data = try? JSONDecoder().decode(SortiePickerData.self, from: json) else { call.reject("bad sorties data"); return }
+        DispatchQueue.main.async {
+            guard let web = self.bridge?.webView, let parent = self.bridge?.viewController else { call.reject("no web view"); return }
+            var answered = false
+            let answer: ([String: Any]) -> Void = { result in
+                if answered { return }
+                answered = true
+                call.resolve(result)
+            }
+            let host = UIHostingController(rootView: SortiePickerView(data: data) { id in
+                answer(["id": id])
+                parent.dismiss(animated: true)
+            })
+            host.modalPresentationStyle = .popover
+            host.overrideUserInterfaceStyle = data.dark ? .dark : .light
+            let rows = CGFloat(min(data.sorties.count, 7))
+            host.preferredContentSize = CGSize(width: 400, height: 76 + rows * 68)
+            let delegate = SortiePickerDelegate { answer([:]) }
+            self.pickerDelegate = delegate
+            if let pop = host.popoverPresentationController {
+                pop.sourceView = web
+                pop.sourceRect = frame
+                pop.permittedArrowDirections = [.up, .down]
+                pop.delegate = delegate
+            }
+            parent.present(host, animated: true)
+        }
     }
 
     func missionsAction(_ act: String, id: String) {
@@ -1523,6 +1560,87 @@ struct MissionsScreen: View {
             Divider()
             Button(role: .destructive) { deleting = s } label: { Label("Delete sortie", systemImage: "trash") }
         }
+    }
+}
+
+// MARK: - Header sortie switcher
+
+struct SortiePickerData: Decodable {
+    struct Sortie: Decodable, Identifiable {
+        let id, label, meta, status: String
+        let current: Bool
+    }
+    let dark: Bool
+    let title, subtitle: String
+    let sorties: [Sortie]
+}
+
+final class SortiePickerDelegate: NSObject, UIPopoverPresentationControllerDelegate {
+    let dismissed: () -> Void
+    init(dismissed: @escaping () -> Void) { self.dismissed = dismissed }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { dismissed() }
+    // a popover on the iPad, never a sheet
+    func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }
+}
+
+struct SortiePickerView: View {
+    let data: SortiePickerData
+    let choose: (String) -> Void
+    private var c: MissionsPalette { .of(data.dark) }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(data.title).font(.headline).foregroundStyle(c.text)
+                Text(data.subtitle).font(.subheadline).foregroundStyle(c.muted)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
+            List(data.sorties) { s in
+                Button { choose(s.id) } label: {
+                    HStack(spacing: 12) {
+                        icon(s.status)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(s.label).font(.body.weight(.semibold)).foregroundStyle(c.text)
+                                if !s.status.isEmpty {
+                                    Text(s.status).font(.caption2.weight(.bold))
+                                        .padding(.horizontal, 7).padding(.vertical, 2)
+                                        .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
+                                        .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+                                }
+                            }
+                            Text(s.meta).font(.footnote).foregroundStyle(c.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 6)
+                        if s.current {
+                            Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(c.blue)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(s.current ? c.blueSoft : Color.clear)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+        }
+        .background(c.card)
+        .tint(c.blue)
+    }
+
+    private func icon(_ status: String) -> some View {
+        let (name, fg, bg): (String, Color, Color) = {
+            switch status {
+            case "Flying": return ("airplane", .white, c.blue)
+            case "Signed": return ("checkmark.seal.fill", c.green, c.greenSoft)
+            case "Closed": return ("lock.fill", c.muted, c.line)
+            default: return ("airplane.departure", c.blue, c.blueSoft)
+            }
+        }()
+        return Image(systemName: name).font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(fg).frame(width: 34, height: 34).background(bg, in: Circle())
     }
 }
 
