@@ -4,7 +4,7 @@ import WidgetKit
 
 /// The sortie on the Lock Screen (and in the Dynamic Island on an iPhone):
 /// phase, time since wheels up, next OPS check and the current CAP grid.
-/// Started, updated and ended by MissionLogPlugin in the app.
+/// Started, updated and ended by LiveSortie (Services.swift) in the app.
 @main
 struct SortieActivityBundle: WidgetBundle {
     var body: some Widget {
