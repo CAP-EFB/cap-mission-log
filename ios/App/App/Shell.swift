@@ -207,6 +207,7 @@ struct RootView: View {
     private func wire() {
         if (app.setting("gpsLive") as? Bool) ?? true { LocationService.shared.start() }
         Services.syncAll()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { Terms.gateIfNeeded() }
         #if DEBUG
         // "-tab debrief" opens a tab at launch (for checking screens on the simulator)
         if let start = UserDefaults.standard.string(forKey: "tab"), let t = AppTab(rawValue: start) { tab = t }
@@ -467,12 +468,13 @@ enum Actions {
                     j = d.root
                 }
             }
-        default:
-            Toaster.shared.show("Coming soon in the native app")
+        case "sar-import-fpl": Fpl.pickAndImport()
+        case "track-gpx": Exports.gpx()
+        default: break
         }
     }
 
     static func print() { Toaster.shared.show("PDF export is moving to the native app") }
     static func capf104() { Toaster.shared.show("The CAPF 104 is moving to the native app") }
-    static func menu() { Toaster.shared.show("The menu is moving to the native app") }
+    static func menu() { MenuSheet.present() }
 }

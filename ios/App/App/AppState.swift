@@ -62,6 +62,13 @@ final class AppState: ObservableObject {
         return f.string(from: Date())
     }
 
+    /// A whole new document (an import, erasing everything).
+    func replaceDoc(_ d: JSON) {
+        doc = d
+        fixActive()
+        save()
+    }
+
     // MARK: reading
 
     var settings: JSON { (doc["settings"] as? JSON) ?? [:] }
