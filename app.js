@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.43.2';
+const APP_VERSION = '1.43.3';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';

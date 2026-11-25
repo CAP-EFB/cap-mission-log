@@ -1191,31 +1191,25 @@ private struct MissionsPalette {
 
 struct MissionsScreen: View {
     @ObservedObject var model: MissionsModel
-    @State private var query = ""
     @State private var deleting: MissionsData.Sortie?
 
     private var c: MissionsPalette { .of(model.data.dark) }
 
-    private func matches(_ m: MissionsData.Mission) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        if q.isEmpty { return true }
-        let hay = [m.number, m.detail] + m.sorties.flatMap { [$0.label, $0.type, $0.aircraft, $0.crew] }
-        return hay.contains { $0.localizedCaseInsensitiveContains(q) }
-    }
-    private var open: [MissionsData.Mission] { model.data.missions.filter { !$0.closed && matches($0) } }
-    private var closed: [MissionsData.Mission] { model.data.missions.filter { $0.closed && matches($0) } }
+    private var open: [MissionsData.Mission] { model.data.missions.filter { !$0.closed } }
+    private var closed: [MissionsData.Mission] { model.data.missions.filter { $0.closed } }
     private var current: MissionsData.Mission? { model.data.missions.first { $0.current } }
-    private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
-            searchField
-                .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
+            // the current mission stays put; the missions scroll under it
+            if let m = current {
+                hero(m)
+                    .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 6)
+                    .zIndex(1)
+            }
             List {
                 if model.data.missions.isEmpty {
                     emptyState
-                } else if !searching {
-                    if let m = current { hero(m) }
                 }
                 if !open.isEmpty {
                     Section { ForEach(open) { missionGroup($0) } } header: { header("Open", open.count) }
@@ -1223,14 +1217,7 @@ struct MissionsScreen: View {
                 if !closed.isEmpty {
                     Section { ForEach(closed) { missionGroup($0) } } header: { header("Closed", closed.count) }
                 }
-                if searching && open.isEmpty && closed.isEmpty {
-                    Section {
-                        Label("No mission or sortie matches “\(query)”", systemImage: "magnifyingglass")
-                            .foregroundStyle(c.muted)
-                    }
-                    .listRowBackground(c.card)
-                }
-                if !model.data.missions.isEmpty && !searching {
+                if !model.data.missions.isEmpty {
                     Section {} footer: {
                         Text("Missions and their air sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.")
                             .frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
@@ -1240,7 +1227,6 @@ struct MissionsScreen: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.immediately)
         }
         .background(c.bg)
         .tint(c.blue)
@@ -1264,25 +1250,6 @@ struct MissionsScreen: View {
     }
 
     // MARK: pieces
-
-    private var searchField: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(c.muted)
-            TextField("Search missions, sorties, crew", text: $query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .foregroundStyle(c.text)
-            if !query.isEmpty {
-                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(c.muted) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-            }
-        }
-        .font(.body)
-        .padding(.horizontal, 14).padding(.vertical, 11)
-        .background(c.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
 
     /// The floating add button: a mission, or a sortie of the current mission.
     private var addButton: some View {
@@ -1324,7 +1291,7 @@ struct MissionsScreen: View {
     /// The mission the other tabs are about, and the way back into its sortie.
     private func hero(_ m: MissionsData.Mission) -> some View {
         let sortie = m.sorties.first { $0.current } ?? m.sorties.last
-        return Section {
+        return Group {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1390,8 +1357,6 @@ struct MissionsScreen: View {
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .shadow(color: c.navy.opacity(0.25), radius: 14, y: 6)
         }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
     }
 
     private func chip(_ text: String, _ icon: String) -> some View {
@@ -1438,7 +1403,7 @@ struct MissionsScreen: View {
 
     private func expandedBinding(_ m: MissionsData.Mission) -> Binding<Bool> {
         Binding(
-            get: { model.expanded.contains(m.id) || searching },
+            get: { model.expanded.contains(m.id) },
             set: { open in
                 if open {
                     model.expanded.insert(m.id)
