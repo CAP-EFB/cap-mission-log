@@ -11,6 +11,10 @@ import PencilKit
 
 enum Sketches {
     static let backgrounds: [(String, String)] = [("grid", "Grid"), ("plain", "Plain"), ("sectional", "Sectional"), ("topo", "Topo"), ("terrain", "Terrain")]
+    /// A small picture of each background, for choosing one.
+    static func thumbnail(_ key: String) -> String {
+        ["grid": "BgGrid", "plain": "BgPlain", "sectional": "BgSectional", "topo": "BgTopo", "terrain": "BgTerrain"][key] ?? "BgGrid"
+    }
     static let regionZoom = 12
     static let regionSize = 12000.0
 
@@ -410,7 +414,8 @@ struct SketchControls {
 /// touch that misses a button through to the canvas.
 final class SketchControlBar: UIView {
     private var controls: SketchControls?
-    private let background = UIButton(type: .system)
+    private let background = UIButton(type: .custom)
+    private let backgroundShadow = UIView()
     private let pageLabel = UILabel()
     private var buttons: [UIButton] = []
     private let rightStack = UIStackView()
@@ -419,10 +424,21 @@ final class SketchControlBar: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         overrideUserInterfaceStyle = .light   // paper and charts are light
-        background.configuration = Self.style(capsule: true)
+        // the current background as a picture, as map apps show their map style
+        background.layer.cornerRadius = 12
+        background.layer.cornerCurve = .continuous
+        background.layer.borderColor = UIColor.white.cgColor
+        background.layer.borderWidth = 2.5
+        background.clipsToBounds = true
+        background.imageView?.contentMode = .scaleAspectFill
         background.accessibilityLabel = "Background"
         background.addAction(UIAction { [weak self] _ in self?.chooseBackground() }, for: .touchUpInside)
-        addSubview(background)
+        backgroundShadow.layer.shadowColor = UIColor.black.cgColor
+        backgroundShadow.layer.shadowOpacity = 0.28
+        backgroundShadow.layer.shadowRadius = 6
+        backgroundShadow.layer.shadowOffset = CGSize(width: 0, height: 3)
+        backgroundShadow.addSubview(background)
+        addSubview(backgroundShadow)
 
         let items: [(String, String, (SketchControls) -> () -> Void)] = [
             ("arrow.uturn.backward", "Undo", { $0.undo }), ("arrow.uturn.forward", "Redo", { $0.redo }), ("trash", "Clear page", { $0.clear }),
@@ -475,12 +491,8 @@ final class SketchControlBar: UIView {
 
     func apply(_ c: SketchControls) {
         controls = c
-        var config = background.configuration ?? Self.style(capsule: true)
-        config.image = UIImage(systemName: "square.3.layers.3d", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
-        var title = AttributedString(Sketches.backgrounds.first { $0.0 == c.background }?.1 ?? "Background")
-        title.font = .systemFont(ofSize: 15, weight: .semibold)
-        config.attributedTitle = title
-        background.configuration = config
+        background.setImage(UIImage(named: Sketches.thumbnail(c.background)), for: .normal)
+        background.accessibilityValue = Sketches.backgrounds.first { $0.0 == c.background }?.1
         pageLabel.text = "\(c.index + 1) / \(c.count)"
         buttons.first { $0.accessibilityLabel == "Previous page" }?.isEnabled = c.index > 0
         buttons.first { $0.accessibilityLabel == "Next page" }?.isEnabled = c.index < c.count - 1
@@ -497,7 +509,7 @@ final class SketchControlBar: UIView {
         }
         let host = UIHostingController(rootView: list)
         host.modalPresentationStyle = .popover
-        host.preferredContentSize = CGSize(width: 240, height: CGFloat(Sketches.backgrounds.count) * 48 + 16)
+        host.preferredContentSize = CGSize(width: 324, height: 236)
         host.popoverPresentationController?.sourceView = background
         host.popoverPresentationController?.sourceRect = background.bounds
         host.popoverPresentationController?.permittedArrowDirections = [.up]
@@ -507,37 +519,45 @@ final class SketchControlBar: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let top: CGFloat = 12, side: CGFloat = 14
-        let b = background.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        background.frame = CGRect(x: side, y: top, width: b.width, height: 44)
+        backgroundShadow.frame = CGRect(x: side, y: top - 2, width: 52, height: 52)
+        background.frame = backgroundShadow.bounds
+        backgroundShadow.layer.shadowPath = UIBezierPath(roundedRect: backgroundShadow.bounds, cornerRadius: 12).cgPath
         let r = rightStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
         rightStack.frame = CGRect(x: bounds.width - side - r.width, y: top, width: r.width, height: 44)
     }
 
     /// Only the buttons take touches; the rest of the page draws.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        background.frame.contains(point) || rightStack.frame.contains(point)
+        backgroundShadow.frame.contains(point) || rightStack.frame.contains(point)
     }
 }
 
-/// The sketch backgrounds to choose from, the current one ticked.
+/// The sketch backgrounds as picture tiles with their names, the current one outlined.
 private struct BackgroundList: View {
     let current: String
     let choose: (String) -> Void
 
     var body: some View {
-        VStack(spacing: 0) {
+        LazyVGrid(columns: Array(repeating: GridItem(.fixed(84), spacing: 14), count: 3), spacing: 12) {
             ForEach(Sketches.backgrounds, id: \.0) { key, label in
+                let on = key == current
                 Button { choose(key) } label: {
-                    HStack {
-                        Text(label).font(.body.weight(key == current ? .semibold : .regular))
-                        Spacer()
-                        if key == current { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Theme.blue) }
+                    VStack(spacing: 6) {
+                        Image(Sketches.thumbnail(key)).resizable().scaledToFill()
+                            .frame(width: 76, height: 76)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(on ? Theme.blue : Color.primary.opacity(0.15), lineWidth: on ? 3 : 1))
+                            .padding(on ? 0 : 0)
+                        Text(label).font(.caption.weight(on ? .bold : .medium))
+                            .foregroundStyle(on ? Theme.blue : .primary)
                     }
-                    .padding(.horizontal, 18).frame(height: 48).contentShape(Rectangle())
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(label + (on ? ", selected" : ""))
             }
         }
-        .padding(.vertical, 8)
+        .padding(16)
     }
 }
