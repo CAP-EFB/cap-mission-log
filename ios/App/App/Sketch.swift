@@ -19,8 +19,9 @@ enum Sketches {
         ("waypoints", "Airports & navaids", "mappin.and.ellipse", true),
         ("plan", "Search area & plan", "skew", false),
         ("track", "Flight track", "point.bottomleft.forward.to.point.topright.scurvepath", false)]
+    /// Unset: a chart shows everything but the track; paper (grid or plain) shows nothing until asked.
     static func layerOn(_ page: JSON, _ key: String) -> Bool {
-        ((page["layers"] as? JSON)?[key] as? Bool) ?? (key != "track")
+        ((page["layers"] as? JSON)?[key] as? Bool) ?? (ChartLayer(rawValue: Util.str(page["bg"])) != nil && key != "track")
     }
 
     /// The CAP grid, the search area and flight plan, and the flight track on a map page, as chosen.
@@ -202,10 +203,8 @@ struct SketchScreen: View {
 
     private func addPage(_ log: Sortie, _ p: (page: JSON, index: Int, count: Int)) {
         SketchPad.shared.flush()
-        let bg = Util.str(p.page["bg"]) == "image" ? "grid" : Util.str(p.page["bg"])
-        var fresh = Blank.sketchPage(bg)
-        if Sketches.isMapPage(p.page), let m = p.page["map"] as? JSON { fresh["map"] = m }   // the same map, where it is now
-        let pages = (app.activeSortie?.list("sketches") ?? []) + [fresh]
+        // each page has its own background: a new one is a blank sheet, whatever the last one was
+        let pages = (app.activeSortie?.list("sketches") ?? []) + [Blank.sketchPage("plain")]
         setPages(log, pages)
         model.index[log.id] = pages.count - 1
         Toaster.shared.show("Page \(pages.count) added")
@@ -560,9 +559,8 @@ final class SketchControlBar: UIView, UIPopoverPresentationControllerDelegate {
         }, setLayer: { [weak self] key, on in self?.controls?.setLayer(key, on) })
         let host = UIHostingController(rootView: list)
         host.modalPresentationStyle = .popover
-        let isMap = ChartLayer(rawValue: c.background) != nil
         let rows = Sketches.layers.filter { !$0.aviation || c.background == "topo" || c.background == "terrain" }.count
-        host.preferredContentSize = CGSize(width: 340, height: 236 + (isMap ? CGFloat(rows) * 46 + 44 : 0))
+        host.preferredContentSize = CGSize(width: 340, height: 236 + CGFloat(rows) * 46 + 44)
         host.popoverPresentationController?.sourceView = background
         host.popoverPresentationController?.sourceRect = background.bounds
         host.popoverPresentationController?.permittedArrowDirections = [.up]
@@ -632,9 +630,9 @@ private struct BackgroundList: View {
             }
             .padding(16)
             .frame(maxWidth: .infinity)
-            if ChartLayer(rawValue: current) != nil {
+            do {
                 Divider()
-                Text("Show on the map").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Text(ChartLayer(rawValue: current) != nil ? "Show on the map" : "Show on the page").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                     .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
                 // the sectional prints its own airspace and waypoints
                 ForEach(Sketches.layers.filter { !$0.aviation || current == "topo" || current == "terrain" }, id: \.key) { l in
