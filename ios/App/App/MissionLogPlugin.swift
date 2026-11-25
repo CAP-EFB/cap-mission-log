@@ -1210,7 +1210,9 @@ struct MissionsScreen: View {
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            searchField
+                .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
             List {
                 if model.data.missions.isEmpty {
                     emptyState
@@ -1235,27 +1237,17 @@ struct MissionsScreen: View {
                     Section {} footer: {
                         Text("Missions and their air sorties are created in WMIRS. Add each here with the numbers WMIRS gave it. Everything stays on this iPad.")
                             .frame(maxWidth: .infinity, alignment: .center).multilineTextAlignment(.center)
+                            .padding(.bottom, 72)   // clear of the add button
                     }
                 }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
-            .background(c.bg)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search missions, sorties, crew")
-            .navigationTitle("Missions")
-            .toolbarBackground(c.bg, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        Button { model.send("addMission", "") } label: { Label("Add mission", systemImage: "text.book.closed") }
-                        if let m = current, !m.closed {
-                            Button { model.send("addSortie", m.id) } label: { Label("Add sortie to \(m.number)", systemImage: "list.bullet.clipboard") }
-                        }
-                    } label: { Label("Add", systemImage: "plus") }
-                }
-            }
+            .scrollDismissesKeyboard(.immediately)
         }
+        .background(c.bg)
         .tint(c.blue)
+        .overlay(alignment: .bottomTrailing) { addButton.padding(24) }
         .overlay(alignment: .bottom) {
             if let text = model.toast {
                 Label(text, systemImage: "checkmark.circle.fill")
@@ -1263,7 +1255,7 @@ struct MissionsScreen: View {
                     .padding(.horizontal, 16).padding(.vertical, 11)
                     .background(.regularMaterial, in: Capsule())
                     .shadow(color: .black.opacity(0.18), radius: 12, y: 5)
-                    .padding(.bottom, 20)
+                    .padding(.bottom, 34)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -1275,6 +1267,43 @@ struct MissionsScreen: View {
     }
 
     // MARK: pieces
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(c.muted)
+            TextField("Search missions, sorties, crew", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .foregroundStyle(c.text)
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(c.muted) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+            }
+        }
+        .font(.body)
+        .padding(.horizontal, 14).padding(.vertical, 11)
+        .background(c.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    /// The floating add button: a mission, or a sortie of the current mission.
+    private var addButton: some View {
+        Menu {
+            Button { model.send("addMission", "") } label: { Label("Add mission", systemImage: "text.book.closed") }
+            if let m = current, !m.closed {
+                Button { model.send("addSortie", m.id) } label: { Label("Add sortie to \(m.number)", systemImage: "list.bullet.clipboard") }
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 62, height: 62)
+                .background(Circle().fill(LinearGradient(colors: [c.blue, c.navy2], startPoint: .top, endPoint: .bottom)))
+                .shadow(color: .black.opacity(0.28), radius: 12, y: 6)
+        }
+        .accessibilityLabel("Add")
+    }
 
     private var emptyState: some View {
         Section {
