@@ -105,6 +105,13 @@
 	</array>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<false/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Mission Log shares the current sortie live with your crew's iPads nearby, over Bluetooth and Wi-Fi, with no internet.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ml-sortie._tcp</string>
+		<string>_ml-sortie._udp</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

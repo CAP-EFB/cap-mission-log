@@ -39,6 +39,8 @@ extension AppState {
 struct RootView: View {
     @ObservedObject var app = AppState.shared
     @ObservedObject var gps = LocationService.shared
+    @ObservedObject var crew = CrewSync.shared
+    @State private var showCrew = false
     @Namespace private var tabSpace
     @Environment(\.colorScheme) private var scheme
     @State private var tab: AppTab = .missions
@@ -116,6 +118,7 @@ struct RootView: View {
                 }
             }
             Spacer(minLength: 8)
+            if crew.role != .off { crewChip }
             if let log, !log.entries.isEmpty { gpsChip(log) }
             HStack(spacing: 6) {
                 Circle().fill(app.saveStatus.hasPrefix("Save trouble") ? Color.red : Color.green).frame(width: 7, height: 7)
@@ -161,6 +164,22 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+    }
+
+    /// While the sortie is shared: how many crew are linked, amber when someone is out of range.
+    private var crewChip: some View {
+        Button { showCrew = true } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "person.2.fill").font(.caption.weight(.bold))
+                Text("\(crew.connected.count)").font(.caption.weight(.bold).monospacedDigit())
+            }
+            .foregroundStyle(crew.lost.isEmpty ? Color.white : Color.orange)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Capsule().fill(.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Crew sync: \(crew.connected.count) linked")
+        .popover(isPresented: $showCrew, arrowEdge: .top) { NavigationStack { CrewPanel() }.frame(width: 380, height: 460) }
     }
 
     /// Position, CAP grid and fix quality, once the sortie has its first checkpoint; REC while recording.

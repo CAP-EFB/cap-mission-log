@@ -17,7 +17,7 @@ enum MenuSheet {
 struct MenuView: View {
     @ObservedObject var app = AppState.shared
     @Environment(\.dismiss) private var dismiss
-    enum Page: String, Hashable { case settings, help, terms, maps }
+    enum Page: String, Hashable { case settings, help, terms, maps, crew }
 
     var body: some View {
         NavigationStack {
@@ -33,6 +33,7 @@ struct MenuView: View {
                     row("Import backup", "Merge a .json backup into this iPad", "square.and.arrow.down") { then { Backup.pickAndImport() } }
                 }
                 Section {
+                    NavigationLink(value: Page.crew) { label("Crew sync", "Share this sortie live with your crew's iPads nearby", "person.2.wave.2") }
                     NavigationLink(value: Page.maps) { label("Offline maps", "Save the charts around this sortie's area to use with no signal", "map") }
                     NavigationLink(value: Page.settings) { label("Settings", "Theme, GPS, screen awake", "gearshape") }
                     NavigationLink(value: Page.help) { label("Help", "In the air, after the sortie, privacy", "questionmark.circle") }
@@ -54,6 +55,7 @@ struct MenuView: View {
                 case .help: HelpView()
                 case .terms: TermsView(gate: false)
                 case .maps: OfflineMapsView()
+                case .crew: CrewPanel()
                 }
             }
         }
@@ -146,6 +148,12 @@ struct HelpView: View {
             Section {
                 Text("GPS accuracy depends on the iPad model. Cellular iPads have a real GPS receiver; Wi-Fi-only models use Wi-Fi positioning and may be much less accurate away from coverage.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Crew sync") {
+                item("Share a sortie", "Open the sortie, then Menu › Crew sync › Share. Crew nearby open Crew sync on their iPads and tap Join; you accept each one. Everyone's checkpoints, observations, notes, brief and sketches then appear on every iPad as they are made.")
+                item("No internet needed", "The iPads link directly over Bluetooth and Wi-Fi, up to about 10 m apart (more on Wi-Fi). In airplane mode, turn Bluetooth or Wi-Fi back on.")
+                item("Out of range", "Each iPad keeps working on its own. When you are back together, what each missed is caught up. If two people change the same field, the later change is kept; entries added on different iPads are all kept.")
+                item("Only this sortie", "Your other missions and sorties stay on your iPad. Each iPad keeps its own GPS track. Stop sharing at any time; the sortie stays on every iPad.")
             }
             Section("After the sortie") {
                 Text("Tap Print / Save PDF, then choose Save to Files or Print in the share sheet. That gives you a PDF of the log with notes, sketches, observations and signature. Export backup writes a .json copy of everything.")

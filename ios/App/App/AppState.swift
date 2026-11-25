@@ -64,6 +64,7 @@ final class AppState: ObservableObject {
 
     /// A whole new document (an import, erasing everything).
     func replaceDoc(_ d: JSON) {
+        if CrewSync.shared.role != .off { CrewSync.shared.stop(); Toaster.shared.show("Crew sync stopped") }
         doc = d
         fixActive()
         save()
@@ -136,7 +137,49 @@ final class AppState: ObservableObject {
         change(&list[i])
         list[i]["updatedAt"] = Util.now()
         doc["logs"] = list
+        // every edit of a sortie comes here: one shared with the crew goes to them too
+        let sync = CrewSync.shared
+        if sync.isSharing(id), !sync.applyingRemote { sync.localChange(after: list[i]) }
         save()
+    }
+
+    // MARK: crew sync
+
+    /// The shared sortie as merged from the crew (missions are matched here, so its mission stays this iPad's).
+    func applyShared(sortieId: String, json: JSON) {
+        updateLog(sortieId) { log in
+            let mission = log["missionId"], track = log["track"]
+            log = json
+            log["missionId"] = mission
+            log["track"] = track
+        }
+    }
+
+    /// A sortie joined from the crew: filed under the same mission here (by id, then number) and opened.
+    func adoptShared(sortie: JSON, mission: JSON?) {
+        var log = Normalize.log(sortie)
+        var missionId = Util.str(mission?["id"])
+        if let m = mission, !missionId.isEmpty {
+            let key = Util.trimmed(m["number"]).uppercased()
+            if let here = missions.first(where: { Util.str($0["id"]) == missionId || (!key.isEmpty && Util.trimmed($0["number"]).uppercased() == key) }) {
+                missionId = Util.str(here["id"])
+            } else {
+                doc["missions"] = ((doc["missions"] as? [JSON]) ?? []) + [Normalize.merge(Blank.mission(), m) as! JSON]
+            }
+        }
+        if missionId.isEmpty {
+            var m = Blank.mission()
+            m["number"] = "Shared"
+            missionId = Util.str(m["id"])
+            doc["missions"] = ((doc["missions"] as? [JSON]) ?? []) + [m]
+        }
+        log["missionId"] = missionId
+        log["track"] = logs.first { $0.id == Util.str(sortie["id"]) }?.json["track"] ?? [Any]()
+        var list = ((doc["logs"] as? [JSON]) ?? []).filter { Util.str($0["id"]) != Util.str(log["id"]) }
+        list.append(log)
+        doc["logs"] = list
+        save()
+        selectSortie(Util.str(log["id"]))
     }
 
     func setLog(_ id: String, _ path: String, _ value: Any) {
@@ -210,6 +253,7 @@ final class AppState: ObservableObject {
 
     func deleteLog(_ id: String) {
         guard let log = logs.first(where: { $0.id == id }) else { return }
+        if CrewSync.shared.isSharing(id) { CrewSync.shared.stop(); Toaster.shared.show("Crew sync stopped") }
         let rest = sorties(of: log.missionId).filter { $0.id != id }
         doc["logs"] = ((doc["logs"] as? [JSON]) ?? []).filter { Util.str($0["id"]) != id }
         if activeId == id { doc["activeId"] = rest.last?.id ?? "" }
