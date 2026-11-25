@@ -635,6 +635,7 @@ struct HobbsKeypad: View {
                 meter("Hobbs", hobbs, active: !onTach) { switchTo(tach: false) }
                 if tachKey != nil { meter("Tach", tach, active: onTach) { switchTo(tach: true) } }
             }
+            .frame(height: tachKey != nil ? 152 : 176)
             let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫", "−0.1", "Clear", "+0.1"]
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(keys, id: \.self) { k in
@@ -663,24 +664,14 @@ struct HobbsKeypad: View {
             }
         }
         .padding(16)
-        .frame(width: tachKey != nil ? 300 : 260)
+        .frame(width: tachKey != nil ? 340 : 260)
         .onAppear(perform: load)
     }
 
     private func meter(_ label: String, _ value: String, active: Bool, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Text(value.isEmpty ? "0.0" : value)
-                    .font(.system(size: 28, weight: .bold, design: .monospaced))
-                    .foregroundStyle(value.isEmpty ? .secondary : (active && fresh ? Theme.blue : .primary))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.secondary.opacity(0.12)))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(active ? Theme.blue : .clear, lineWidth: 2))
-        }
-        .buttonStyle(.plain)
+        Button(action: tap) { HobbsMeter(title: label == "Tach" ? "TACH" : "HOURS", value: value, active: active, suggested: active && fresh) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label + " " + (value.isEmpty ? "not entered" : value))
     }
 
     private func load() {
@@ -730,6 +721,100 @@ struct HobbsKeypad: View {
         app.saveEntry(v, id: entryId)
         if let key = tachKey { app.setLogField(log.id, "times." + key, t) }
         done()
+    }
+}
+
+// MARK: - The reading as a panel hour meter
+
+/// A panel hour meter: a square bezel with mounting holes round a black face,
+/// the hourglass, an arc and HOURS in white, and a drum counter whose whole
+/// hours are white on black and tenths black on white. What has not been
+/// typed yet shows as faint zeros; the meter being typed into has a blue ring.
+struct HobbsMeter: View {
+    let title: String
+    let value: String
+    let active: Bool
+    let suggested: Bool
+
+    /// Whole-hour drums (at least four) and tenth drums (at least one); padding zeros are marked faint.
+    private var drums: (whole: [(String, Bool)], tenths: [(String, Bool)]) {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        let whole = parts.first ?? "", frac = parts.count > 1 ? parts[1] : ""
+        let w = Array(repeating: ("0", true), count: max(0, 4 - whole.count)) + whole.map { (String($0), false) }
+        let f = frac.map { (String($0), false) } + Array(repeating: ("0", true), count: max(0, 1 - frac.count))
+        return (w, f)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            let face = side * 0.86
+            ZStack {
+                // the bezel
+                RoundedRectangle(cornerRadius: side * 0.16, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(white: 0.27), Color(white: 0.13)], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .overlay(RoundedRectangle(cornerRadius: side * 0.16, style: .continuous).stroke(Color(white: 0.38), lineWidth: 1))
+                ForEach(0..<4, id: \.self) { i in
+                    Circle().fill(Color(white: 0.06))
+                        .overlay(Circle().stroke(Color(white: 0.32), lineWidth: 1))
+                        .frame(width: side * 0.09, height: side * 0.09)
+                        .offset(x: (i % 2 == 0 ? -1 : 1) * side * 0.39, y: (i < 2 ? -1 : 1) * side * 0.39)
+                }
+                // the face
+                Circle().fill(Color.black)
+                    .overlay(Circle().stroke(Color(white: 0.22), lineWidth: side * 0.025))
+                    .frame(width: face, height: face)
+                VStack(spacing: side * 0.025) {
+                    Image(systemName: "hourglass").font(.system(size: side * 0.1, weight: .bold)).foregroundStyle(.white)
+                    Arc().stroke(.white, lineWidth: max(1, side * 0.012)).frame(width: face * 0.62, height: side * 0.06)
+                    Text(title).font(.system(size: side * 0.11, weight: .bold)).foregroundStyle(.white)
+                    counter(side: side)
+                    Spacer().frame(height: side * 0.06)
+                }
+                .offset(y: side * 0.03)
+            }
+            .frame(width: side, height: side)
+            .overlay(RoundedRectangle(cornerRadius: side * 0.16, style: .continuous).stroke(active ? Theme.blue : .clear, lineWidth: 3))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .aspectRatio(1, contentMode: .fit)
+    }
+
+    private func counter(side: CGFloat) -> some View {
+        let d = drums
+        let w = side * 0.105, h = side * 0.15
+        return VStack(alignment: .trailing, spacing: 1) {
+            HStack(spacing: 1) {
+                ForEach(Array(d.whole.enumerated()), id: \.offset) { _, x in drum(x.0, faint: x.1, tenth: false, w: w, h: h) }
+                ForEach(Array(d.tenths.enumerated()), id: \.offset) { _, x in drum(x.0, faint: x.1, tenth: true, w: w, h: h) }
+            }
+            .padding(2)
+            .background(Color(white: 0.55))
+            .clipShape(RoundedRectangle(cornerRadius: 2))
+            Text("1/10").font(.system(size: side * 0.055, weight: .semibold)).foregroundStyle(.white)
+        }
+    }
+
+    /// One number wheel, shaded top and bottom so it reads as a cylinder.
+    private func drum(_ digit: String, faint: Bool, tenth: Bool, w: CGFloat, h: CGFloat) -> some View {
+        let ink: Color = tenth ? .black : .white
+        return Text(digit)
+            .font(.system(size: h * 0.78, weight: .semibold, design: .monospaced))
+            .foregroundStyle(faint ? ink.opacity(0.3) : (suggested ? ink.opacity(0.75) : ink))
+            .frame(width: w, height: h)
+            .background(tenth ? Color.white : Color.black)
+            .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .clear, location: 0.3),
+                                            .init(color: .clear, location: 0.7), .init(color: .black.opacity(0.55), location: 1)],
+                                    startPoint: .top, endPoint: .bottom))
+    }
+
+    private struct Arc: Shape {
+        func path(in r: CGRect) -> Path {
+            var p = Path()
+            p.move(to: CGPoint(x: r.minX, y: r.maxY))
+            p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.midX, y: r.minY - r.height))
+            return p
+        }
     }
 }
 
