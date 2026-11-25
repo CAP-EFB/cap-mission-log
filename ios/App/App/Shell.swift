@@ -157,6 +157,8 @@ struct RootView: View {
             CloseScreen(dark: isDark)
         case .notes:
             NotesScreen(dark: isDark)
+        case .fly:
+            FlyScreen(dark: isDark)
         default:
             Pending(title: tab.title, c: c)
         }
@@ -202,6 +204,7 @@ struct RootView: View {
 
     private func wire() {
         if (app.setting("gpsLive") as? Bool) ?? true { LocationService.shared.start() }
+        Services.syncAll()
         #if DEBUG
         // "-tab debrief" opens a tab at launch (for checking screens on the simulator)
         if let start = UserDefaults.standard.string(forKey: "tab"), let t = AppTab(rawValue: start) { tab = t }

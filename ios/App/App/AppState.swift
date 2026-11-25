@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
         doc["savedAt"] = Util.now()
         doc["updatedAt"] = Util.now()
         saveStatus = "Saving…"
+        Services.changed()
         saveWork?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.writeNow() }
         saveWork = work
