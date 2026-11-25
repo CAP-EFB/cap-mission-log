@@ -463,7 +463,7 @@ struct SketchControls {
 /// The background menu at the top left and the editing and page buttons at the top
 /// right, as UIKit glass buttons floating over the page. The bar itself lets every
 /// touch that misses a button through to the canvas.
-final class SketchControlBar: UIView {
+final class SketchControlBar: UIView, UIPopoverPresentationControllerDelegate {
     private var controls: SketchControls?
     private let background = UIButton(type: .custom)
     private let backgroundShadow = UIView()
@@ -555,7 +555,7 @@ final class SketchControlBar: UIView {
     private func chooseBackground() {
         guard let c = controls, let top = Present.top else { return }
         let list = BackgroundList(current: c.background, layers: c.layers, choose: { [weak self, weak top] key in
-            top?.dismiss(animated: true)
+            top?.dismiss(animated: true) { SketchPad.shared.setPalette(true) }
             if key != c.background { self?.controls?.setBackground(key) }
         }, setLayer: { [weak self] key, on in self?.controls?.setLayer(key, on) })
         let host = UIHostingController(rootView: list)
@@ -566,8 +566,17 @@ final class SketchControlBar: UIView {
         host.popoverPresentationController?.sourceView = background
         host.popoverPresentationController?.sourceRect = background.bounds
         host.popoverPresentationController?.permittedArrowDirections = [.up]
+        host.popoverPresentationController?.delegate = self
+        SketchPad.shared.setPalette(false)   // the pens step aside while the backgrounds are open
         top.present(host, animated: true)
     }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        SketchPad.shared.setPalette(true)
+    }
+
+    // a popover on the iPad in every size
+    func adaptivePresentationStyle(for controller: UIPresentationController, traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }
 
     override func layoutSubviews() {
         super.layoutSubviews()

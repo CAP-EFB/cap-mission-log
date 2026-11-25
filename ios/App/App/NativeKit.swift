@@ -235,6 +235,13 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         }
     }
 
+    /// Hides or shows Apple's tool palette without leaving the page (the canvas stays first responder).
+    func setPalette(_ visible: Bool) {
+        guard let view = canvas, #available(iOS 14.0, *), let picker = toolPicker as? PKToolPicker else { return }
+        picker.setVisible(visible, forFirstResponder: view)
+        if visible { view.becomeFirstResponder() }
+    }
+
     /// While the canvas is first responder (which the tool palette needs), UIKit puts a
     /// tap-to-dismiss-the-keyboard recognizer on the window that cancels the touches it
     /// sees, and every SwiftUI button on the page (the sketch controls, the tab bar, the
