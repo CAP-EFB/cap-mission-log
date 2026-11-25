@@ -84,24 +84,28 @@ struct RootView: View {
             .accessibilityLabel("All missions")
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30)
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 10) {
-                    Button { if mission != nil { Forms.missionDetails(nil) } else { Forms.addMission() } } label: {
-                        if let mission {
+                // the mission and the sortie are one control: the current mission's sorties.
+                // Missions are changed on the Missions tab, never here.
+                if let log, let mission {
+                    Button { showSorties = true } label: {
+                        HStack(spacing: 10) {
                             Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white).lineLimit(1).fixedSize()
-                        } else {
-                            Label(app.missions.isEmpty ? "Start Here" : "Add a mission", systemImage: "plus.circle.fill")
-                                .font(.headline).foregroundStyle(.white)
-                        }
-                    }
-                    if let log {
-                        Button { showSorties = true } label: {
                             HStack(spacing: 4) {
                                 Text(app.label(log)).font(.headline).lineLimit(1).fixedSize()
                                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
                             }
                             .foregroundStyle(.white.opacity(0.9))
                         }
-                        .popover(isPresented: $showSorties, arrowEdge: .top) { sortiePicker }
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Switch sortie: " + AppState.title(mission) + ", " + app.label(log))
+                    .popover(isPresented: $showSorties, arrowEdge: .top) { sortiePicker }
+                } else if let mission {
+                    Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                } else {
+                    Button { Forms.addMission() } label: {
+                        Label(app.missions.isEmpty ? "Start Here" : "Add a mission", systemImage: "plus.circle.fill")
+                            .font(.headline).foregroundStyle(.white)
                     }
                 }
                 if let log {
