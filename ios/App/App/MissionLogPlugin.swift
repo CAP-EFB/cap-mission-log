@@ -147,8 +147,9 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
             })
             host.modalPresentationStyle = .popover
             host.overrideUserInterfaceStyle = data.dark ? .dark : .light
+            // header plus fixed-height rows: every row fits; past seven the list scrolls
             let rows = CGFloat(min(data.sorties.count, 7))
-            host.preferredContentSize = CGSize(width: 400, height: 76 + rows * 68)
+            host.preferredContentSize = CGSize(width: 400, height: SortiePickerView.headerHeight + rows * SortiePickerView.rowHeight + 8)
             let delegate = SortiePickerDelegate { answer([:]) }
             self.pickerDelegate = delegate
             if let pop = host.popoverPresentationController {
@@ -1584,6 +1585,8 @@ final class SortiePickerDelegate: NSObject, UIPopoverPresentationControllerDeleg
 }
 
 struct SortiePickerView: View {
+    static let headerHeight: CGFloat = 70
+    static let rowHeight: CGFloat = 66
     let data: SortiePickerData
     let choose: (String) -> Void
     private var c: MissionsPalette { .of(data.dark) }
@@ -1594,37 +1597,41 @@ struct SortiePickerView: View {
                 Text(data.title).font(.headline).foregroundStyle(c.text)
                 Text(data.subtitle).font(.subheadline).foregroundStyle(c.muted)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 8)
-            List(data.sorties) { s in
-                Button { choose(s.id) } label: {
-                    HStack(spacing: 12) {
-                        icon(s.status)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(s.label).font(.body.weight(.semibold)).foregroundStyle(c.text)
-                                if !s.status.isEmpty {
-                                    Text(s.status).font(.caption2.weight(.bold))
-                                        .padding(.horizontal, 7).padding(.vertical, 2)
-                                        .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
-                                        .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+            .frame(maxWidth: .infinity, minHeight: Self.headerHeight, maxHeight: Self.headerHeight, alignment: .leading)
+            .padding(.horizontal, 18)
+            Divider()
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(data.sorties) { s in
+                        Button { choose(s.id) } label: {
+                            HStack(spacing: 12) {
+                                icon(s.status)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 6) {
+                                        Text(s.label).font(.body.weight(.semibold)).foregroundStyle(c.text)
+                                        if !s.status.isEmpty {
+                                            Text(s.status).font(.caption2.weight(.bold))
+                                                .padding(.horizontal, 7).padding(.vertical, 2)
+                                                .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
+                                                .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+                                        }
+                                    }
+                                    Text(s.meta).font(.footnote).foregroundStyle(c.muted).lineLimit(1)
+                                }
+                                Spacer(minLength: 6)
+                                if s.current {
+                                    Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(c.blue)
                                 }
                             }
-                            Text(s.meta).font(.footnote).foregroundStyle(c.muted).lineLimit(1)
+                            .padding(.horizontal, 18)
+                            .frame(height: Self.rowHeight)
+                            .background(s.current ? c.blueSoft : Color.clear)
+                            .contentShape(Rectangle())
                         }
-                        Spacer(minLength: 6)
-                        if s.current {
-                            Image(systemName: "checkmark").font(.body.weight(.bold)).foregroundStyle(c.blue)
-                        }
+                        .buttonStyle(.plain)
                     }
-                    .padding(.vertical, 4)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .listRowBackground(s.current ? c.blueSoft : Color.clear)
             }
-            .listStyle(.plain)
-            .scrollContentBackground(.hidden)
         }
         .background(c.card)
         .tint(c.blue)
