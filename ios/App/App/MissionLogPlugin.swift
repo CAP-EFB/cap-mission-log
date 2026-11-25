@@ -1290,7 +1290,7 @@ struct MissionsScreen: View {
 
     /// The current sortie: its mission, and the sortie with the way into it.
     private func hero(_ m: MissionsData.Mission) -> some View {
-        let sortie = m.sorties.first { $0.current } ?? m.sorties.last
+        let sortie = m.sorties.first { $0.current } ?? m.sorties.last { $0.status != "Closed" } ?? m.sorties.last
         return Group {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {

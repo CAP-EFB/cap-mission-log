@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.43.8';
+const APP_VERSION = '1.43.9';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3390,7 +3390,8 @@ function missionsData() {
         hobbs: missionHobbs ? fmtDecimal(missionHobbs, 1) : '',
         closed: !!mission.closed,
         current: mission.id === state.activeMissionId,
-        sorties: sorties.map((l, i) => ({
+        // open sorties first, then closed ones; each keeps its order (and its number)
+        sorties: sorties.map((l, i) => [l, i]).sort((x, y) => (x[0].closed ? 1 : 0) - (y[0].closed ? 1 : 0)).map(([l, i]) => ({
           id: l.id,
           label: sortieLabel(l, i),
           type: l.sortieType || '',
