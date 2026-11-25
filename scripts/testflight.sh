@@ -5,15 +5,15 @@
 #   scripts/testflight.sh             build and upload
 #   scripts/testflight.sh --no-upload build the signed package only (in build/testflight/)
 #
-# The store version is the app's own APP_VERSION from app.js; the build number
+# The store version is the app's MARKETING_VERSION in the Xcode project; the build number
 # is the date and time (YYYYMMDDHHMM), so every upload is higher than the last.
 # Signing uses the team in Xcode (G3Q54YD3D3), with Xcode's automatic signing.
 set -eu
 cd "$(dirname "$0")/.."
 
-VERSION=$(sed -n "s/^const APP_VERSION = '\([0-9.]*\)';/\1/p" app.js)
+VERSION=$(sed -n 's/^[[:space:]]*MARKETING_VERSION = \([0-9.]*\);/\1/p' ios/App/App.xcodeproj/project.pbxproj | head -1)
 BUILD=$(date -u +%Y%m%d%H%M)
-[ -n "$VERSION" ] || { echo "APP_VERSION not found in app.js" >&2; exit 1; }
+[ -n "$VERSION" ] || { echo "MARKETING_VERSION not found in the Xcode project" >&2; exit 1; }
 OUT=build/testflight
 ARCHIVE="$OUT/MissionLog-$VERSION-$BUILD.xcarchive"
 OPTIONS=scripts/ExportOptions-testflight.plist
@@ -25,8 +25,6 @@ if [ "${1:-}" = "--no-upload" ]; then
 fi
 
 echo "Mission Log $VERSION ($BUILD)"
-bash scripts/build-web.sh
-npx cap sync ios >/dev/null
 
 xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$OUT/derived" \

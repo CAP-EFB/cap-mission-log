@@ -175,7 +175,7 @@ enum Terms {
     static var needed: Bool { Int(Util.num(AppState.shared.setting("termsAccepted")) ?? 0) != version }
 
     static func gateIfNeeded() {
-        guard needed, let top = Present.top else { return }
+        guard needed, !WebMigration.isRunning, let top = Present.top else { return }   // after the old logs come over
         let host = UIHostingController(rootView: NavigationStack { TermsView(gate: true) })
         host.modalPresentationStyle = .formSheet
         host.isModalInPresentation = true

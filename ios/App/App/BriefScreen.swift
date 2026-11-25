@@ -103,7 +103,7 @@ enum Zulu {
 
 // MARK: - The sortie as a JSON document, read and written by path
 
-/// A sortie as the page keeps it (the same JSON as the store and backups),
+/// A sortie as the store keeps it (the same JSON as backups),
 /// with values read and written by dotted path, e.g. "sar.corners.nw.lat".
 struct SortieDoc {
     var root: [String: Any]
@@ -438,7 +438,7 @@ final class BriefModel: ObservableObject {
         help = [:]
     }
 
-    /// An edit: kept here, and handed to the page to save.
+    /// An edit: kept here, and handed to the app state to save.
     func set(_ path: String, _ value: Any) {
         doc.set(path, value)
         send(["act": "set", "path": path, "value": value])
@@ -474,7 +474,7 @@ final class BriefModel: ObservableObject {
         send(["act": "goto", "key": key])
     }
 
-    /// Actions done here (lists, copying entry to exit); the rest go to the page.
+    /// Actions done here (lists, copying entry to exit); the rest go to the shell.
     func action(_ name: String, _ arg: String) {
         switch name {
         case "add-crew":
@@ -839,47 +839,5 @@ struct BriefScreen: View {
             .padding(.bottom, 22)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
-    }
-}
-
-/// Hosts the Brief over its place in the web view (like the Missions list).
-final class BriefPanel {
-    static let shared = BriefPanel()
-    weak var plugin: MissionLogPlugin?
-    let model = BriefModel()
-    private var host: UIHostingController<BriefScreen>?
-
-    init() {
-        model.send = { [weak self] data in self?.plugin?.briefAction(data) }
-    }
-
-    func show(in web: UIView, parent: UIViewController?, frame: CGRect, doc: [String: Any], dark: Bool, current: String, hasPlan: Bool) {
-        model.apply(doc: doc, dark: dark, current: current, hasPlan: hasPlan)
-        let hosting: UIHostingController<BriefScreen>
-        if let existing = host {
-            hosting = existing
-        } else {
-            hosting = UIHostingController(rootView: BriefScreen(model: model))
-            hosting.view.backgroundColor = .clear
-            parent?.addChild(hosting)
-            web.addSubview(hosting.view)
-            hosting.didMove(toParent: parent)
-            host = hosting
-        }
-        if hosting.view.superview !== web { web.addSubview(hosting.view) }
-        hosting.overrideUserInterfaceStyle = dark ? .dark : .light
-        hosting.view.frame = frame
-        hosting.view.isHidden = false
-    }
-
-    func setFrame(_ frame: CGRect) { host?.view.frame = frame }
-    func setVisible(_ visible: Bool) { host?.view.isHidden = !visible }
-
-    func hide() {
-        guard let hosting = host else { return }
-        hosting.willMove(toParent: nil)
-        hosting.view.removeFromSuperview()
-        hosting.removeFromParent()
-        host = nil
     }
 }

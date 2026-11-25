@@ -142,69 +142,41 @@ The app icon and emblem appear in the app header and on printed headers.
 
 ## Development
 
-The app is a page (`index.html`, `app.js`, `styles.css`) inside a Capacitor iPad app, with native
-screens and plugins in Swift. It runs only in the app: build it with `npm run sync` and Xcode (see
-below), on the simulator or an iPad.
+Mission Log is a native iPad app in SwiftUI (iOS 16 and later), with no web view and no third-party
+packages. Open `ios/App/App.xcodeproj` in Xcode and run the **App** scheme on a simulator or an iPad.
 
 ### Files
 
-| File | Purpose |
+| File (in `ios/App/App/`) | Purpose |
 | --- | --- |
-| `index.html` | App shell, top bar, tab bar |
-| `styles.css` | Screen layout and dark mode |
-| `app.js` | State, storage, GPS, sketch/signature, rendering, PDF builder |
-| `ios/App/App/MissionLogPlugin.swift` | Native plugin: Missions list, forms, PencilKit, dictation, scan, track, Live Activity |
-| `vendor/` | Bundled jsPDF + AutoTable for in-app PDF export; pdf-lib and the blank CAPF 104 for the form |
+| `AppState.swift`, `Model.swift` | The document (missions, sorties, settings), its blank records and readers |
+| `NativeKit.swift` | The store (`state.json` plus seven daily snapshots), track recorder, PencilKit pad, dictation, scanning, forms, the Missions list |
+| `Shell.swift` | Header, tabs, forms and actions |
+| `BriefScreen.swift`, `Debrief.swift`, `Notes.swift`, `Fly.swift`, `Sketch.swift` | The screens |
+| `Charts.swift`, `Aviation.swift`, `Location.swift` | Chart tiles and their cache, FAA airspace on Topo and Terrain, GPS and the CAP grid |
+| `Pdf.swift`, `capf104.pdf` | The mission log PDF and the CAPF 104, filled in from the CAP's blank form |
+| `Files.swift`, `Menu.swift` | Backups, CSV, GPX, FPL import, opening files; menu, settings, help, terms, offline maps |
+| `Services.swift` | OPS reminders, the Live Activity, the recorder, after each save |
+| `WebMigration.swift` | Brings over logs kept by versions before 2.0 (the web view's storage), once |
 | `icons/` | The header logo and map artwork |
 | `site/` | missionlog.io: the page about the app and the privacy policy |
-
-## iPad app (Capacitor)
-
-Mission Log is built with [Capacitor](https://capacitorjs.com). The Xcode project is in `ios/`; the
-page's files are copied into it, so the app works offline. GPS, the share sheet and files go through
-native plugins (`@capacitor/geolocation`, `@capacitor/share`, `@capacitor/filesystem`).
-
-Needs Xcode (from the Mac App Store) and Node.
-
-```sh
-npm install          # Capacitor and its plugins, pinned versions
-npm run sync         # copy the web files into www/ and update the Xcode project
-npm run open         # open ios/App in Xcode, then build and run on a simulator or iPad
-```
 
 ### Native features
 
 - **OPS check reminder:** a local notification at the next OPS check time while the sortie is running
   (after Engine Start, before Shut Down), so it reaches the crew in ForeFlight or on the Lock Screen.
-- **Haptics** when a checkpoint or OPS check is recorded; **keep screen awake** through
-  `ios/App/App/MissionLogPlugin.swift`; light **status bar** text; **launch screen** with the logo;
-  the keyboard's previous / next / Done bar; the app resizes above the keyboard.
 - **Open in Mission Log:** `.fpl` flight plans (ForeFlight → Send To) fill the search area, and `.json`
   backups or shared sorties (AirDrop, Files) import directly.
 - **Live Activity:** from Engine Start to Shut Down the Lock Screen shows the phase, time since wheels up,
-  the next OPS check and the CAP grid. The app side is in `MissionLogPlugin.swift` and
-  `SortieActivityAttributes.swift`; the widget is `ios/App/SortieActivity/SortieActivityWidget.swift`,
-  which needs a Widget Extension target (see below).
-
-### Adding the Live Activity widget target (once, in Xcode)
-
-1. File → New → Target… → **Widget Extension**. Product name `SortieActivity`; tick **Include Live
-   Activity**; untick Configuration App Intent. Activate the scheme if asked.
-2. Delete the Swift files Xcode generated in the new `SortieActivity` group, then drag
-   `ios/App/SortieActivity/SortieActivityWidget.swift` into that group (target: SortieActivity only).
-3. Select `App/SortieActivityAttributes.swift`; in the File inspector tick both **App** and
-   **SortieActivity** under Target Membership.
-4. Set the SortieActivity target's iOS deployment target to 16.2 and its signing team to yours.
+  the next OPS check and the CAP grid. The widget is `ios/App/SortieActivity/`.
 
 **TestFlight / App Store:** `scripts/testflight.sh` builds the release app and uploads it to App Store
 Connect (app "Aircrew Mission Log", bundle ID `io.missionlog.app`, team `G3Q54YD3D3`). The store version
-is `APP_VERSION` from `app.js`; the build number is the UTC date and time, so each upload is higher.
-`--no-upload` builds the signed package only. The privacy policy is `site/privacy.html`,
+is `MARKETING_VERSION` in the Xcode project; the build number is the UTC date and time, so each upload
+is higher. `--no-upload` builds the signed package only. The privacy policy is `site/privacy.html`,
 published at https://missionlog.io/privacy.html.
 
-Run `npm run sync` after every change to `index.html`, `app.js`, `styles.css`, `icons/` or `vendor/`.
-App ID: `io.missionlog.app`. Location, camera and photo permission texts are in
-`ios/App/App/Info.plist`.
+App ID: `io.missionlog.app`. Location, camera and photo permission texts are in `ios/App/App/Info.plist`.
 
 ## Deployment
 
