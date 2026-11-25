@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.47.0';
+const APP_VERSION = '1.47.1';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3807,7 +3807,7 @@ function briefSections(log) {
   const stack = tpl.content.querySelector('.stack');
   return [...(stack ? stack.children : [])].filter(el => el.tagName === 'SECTION').map((el, i) => {
     const h2 = el.querySelector('h2');
-    const title = el.id === 'sortie-card' ? 'Sortie & crew' : (h2 ? h2.textContent.trim() : 'Section ' + (i + 1));
+    const title = el.id === 'sortie-card' ? 'Sortie' : (h2 ? h2.textContent.trim() : 'Section ' + (i + 1));
     return Object.assign({ key: el.id || slug(title), title, el }, briefFill(el));
   });
 }
@@ -3909,8 +3909,14 @@ function planSectionsHTML(log) {
         ${field('ETE', textInput('brief.ete', log.brief.ete, { className: 'mono', placeholder: '1+30' }))}
         ${field('Tracking No.', textInput('sar.tracking', sar.tracking, { className: 'mono', autocap: 'characters' }))}
       </div>
-      <div class="subhead">Crew</div>
-      <div class="form-grid">
+      <div class="btn-row" style="margin-top:14px">
+        <button type="button" class="btn small" data-act="dup-sortie">Copy sortie</button>
+        <button type="button" class="btn small danger" data-act="del-log">Delete sortie</button>
+      </div>
+    </section>
+    <section class="card" id="crew-card">
+      <div class="card-head">
+        <div class="head-left"><h2>Crew</h2><span class="count-badge">${crew.length}</span></div>
       </div>
       <div class="crew-list">
         ${crew.map((m, i) => `<div class="crew-item"><div class="crew-row">
@@ -3932,10 +3938,6 @@ function planSectionsHTML(log) {
         ${field('Crew Contact (Phone, Email, etc.)', textInput('crewContact', log.crewContact), 'span-2')}
         ${field('Reporting MO / MP / MS', textInput('sar.reporter', sar.reporter, { placeholder: 'Name' }))}
         ${field('Reporting CAPID', textInput('sar.reporterCapid', sar.reporterCapid, { className: 'mono', inputmode: 'numeric' }))}
-      </div>
-      <div class="btn-row" style="margin-top:14px">
-        <button type="button" class="btn small" data-act="dup-sortie">Copy sortie</button>
-        <button type="button" class="btn small danger" data-act="del-log">Delete sortie</button>
       </div>
     </section>
 

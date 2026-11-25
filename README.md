@@ -23,7 +23,7 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   Sortie Type (the WMIRS list), Tail No., Call Sign, Dep. and Dest. Airport (the next sortie starts from the last one's destination). A mission's next sortie
   copies the crew, frequencies, nav aids and search area from its last one. Brief…Close open once a
   sortie is open.
-- **Brief** — laid out like Settings: its sections down the left, each with a ring for how much is filled
+- **Brief** — laid out like Settings: its sections down the left (Sortie, Crew, Brief, Aircraft and the rest), each with a ring for how much is filled
   in and a line of what is there, under a progress bar; the picked section's fields on the right, with
   Previous and Next. Everything on the CAPF 104 briefing pages: the sortie's WMIRS fields (Sortie Objective, Area
   of Operations, ETD/ETE), crew (MP, MO, MS, AP, RO, PAX) with each seat's CAPF 104 qualification boxes and
