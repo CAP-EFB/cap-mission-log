@@ -222,6 +222,10 @@ struct MeterPad: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    // the meter not being typed into steps back, so it is clear which one the keys change
+                    .opacity(readings.count > 1 && i != index ? 0.35 : 1)
+                    .scaleEffect(readings.count > 1 && i != index ? 0.94 : 1)
+                    .animation(.easeOut(duration: 0.2), value: index)
                     .accessibilityLabel(readings[i].label + " " + (value(i).isEmpty ? "not entered" : value(i)))
                 }
             }
