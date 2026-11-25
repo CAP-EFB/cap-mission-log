@@ -183,8 +183,7 @@ struct RootView: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 12).padding(.vertical, 6)
-        .glass(in: Capsule())
-        .environment(\.colorScheme, .dark)
+        .background(Capsule().fill(.white.opacity(0.08)))   // flat on the navy bar, no glass
     }
 
     private var sortiePicker: some View {
