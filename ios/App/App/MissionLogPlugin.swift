@@ -1288,63 +1288,58 @@ struct MissionsScreen: View {
         .listRowBackground(c.card)
     }
 
-    /// The sortie the other tabs are about (its mission underneath), and the way into it.
+    /// The current sortie: its mission, and the sortie with the way into it.
     private func hero(_ m: MissionsData.Mission) -> some View {
         let sortie = m.sorties.first { $0.current } ?? m.sorties.last
-        let missionLine = [m.number, m.name].filter { !$0.isEmpty }.joined(separator: " · ")
         return Group {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top, spacing: 14) {
-                    if let s = sortie { statusIcon(s.status, size: 56, onDark: true) }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(sortie.map { $0.status.isEmpty ? "CURRENT SORTIE" : "CURRENT SORTIE · \($0.status.uppercased())" } ?? "CURRENT MISSION")
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(m.closed ? "CURRENT SORTIE · MISSION CLOSED" : "CURRENT SORTIE")
                             .font(.caption.weight(.heavy)).tracking(1.2).foregroundStyle(.white.opacity(0.65))
-                        Text(sortie?.label ?? m.number)
-                            .font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(.white)
-                            .lineLimit(1).minimumScaleFactor(0.7)
-                        Label(sortie == nil ? (m.name.isEmpty ? "No sorties yet" : m.name) : missionLine + (m.closed ? " · closed" : ""),
-                              systemImage: "text.book.closed")
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    Menu {
-                        if let s = sortie {
-                            Button { model.send("openSortie", s.id) } label: { Label("Open sortie", systemImage: "arrow.right.circle") }
-                            if !m.closed {
-                                Button { model.send("copySortie", s.id) } label: { Label("Copy sortie", systemImage: "doc.on.doc") }
-                            }
-                            Divider()
+                        Text(m.number).font(.system(size: 30, weight: .bold, design: .rounded)).foregroundStyle(.white)
+                        if !m.name.isEmpty {
+                            Text(m.name).font(.headline).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                         }
-                        Button { model.send("missionDetails", m.id) } label: { Label("Mission details", systemImage: "info.circle") }
-                    } label: {
+                    }
+                    Spacer()
+                    Button { model.send("missionDetails", m.id) } label: {
                         Image(systemName: "ellipsis").font(.headline).foregroundStyle(.white)
                             .frame(width: 38, height: 38).background(.white.opacity(0.14), in: Circle())
                     }
-                    .accessibilityLabel("More")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Mission details")
+                }
+                HStack(spacing: 8) {
+                    if !m.symbol.isEmpty { chip(m.symbol, "number") }
+                    if !m.date.isEmpty { chip(m.date, "calendar") }
+                    chip("\(m.sorties.count) sortie\(m.sorties.count == 1 ? "" : "s")", "airplane")
+                    if !m.hobbs.isEmpty { chip(m.hobbs + " Hobbs", "clock") }
                 }
                 if let s = sortie {
-                    HStack(spacing: 8) {
-                        if !s.type.isEmpty { chip(s.type, "scope") }
-                        if !s.aircraft.isEmpty { chip(s.aircraft, "airplane") }
-                        chip(s.times.isEmpty ? "Not flown yet" : s.times, "clock")
-                        if s.logged > 0 { chip("\(s.logged) logged", "list.bullet") }
+                    HStack(spacing: 12) {
+                        statusIcon(s.status, size: 40, onDark: true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(s.label).font(.headline).foregroundStyle(.white)
+                            Text(sortieLine(s).isEmpty ? "Not flown yet" : sortieLine(s))
+                                .font(.subheadline).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Button { model.send("openSortie", s.id) } label: {
+                            HStack(spacing: 6) { Text("Open"); Image(systemName: "arrow.right") }
+                                .font(.headline).foregroundStyle(c.navy)
+                                .padding(.horizontal, 18).padding(.vertical, 10)
+                                .background(.white, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    if !s.crew.isEmpty {
-                        Label(s.crew, systemImage: "person.2.fill")
-                            .font(.subheadline).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
-                    }
-                    Button { model.send("openSortie", s.id) } label: {
-                        HStack(spacing: 8) { Text("Open sortie"); Image(systemName: "arrow.right") }
-                            .font(.headline).foregroundStyle(c.navy)
-                            .padding(.horizontal, 22).padding(.vertical, 12)
-                            .background(.white, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    .padding(12)
+                    .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 } else if !m.closed {
                     Button { model.send("addSortie", m.id) } label: {
                         Label("Add the first sortie", systemImage: "plus")
                             .font(.headline).foregroundStyle(c.navy)
-                            .padding(.horizontal, 22).padding(.vertical, 12)
+                            .padding(.horizontal, 18).padding(.vertical, 10)
                             .background(.white, in: Capsule())
                     }
                     .buttonStyle(.plain)
