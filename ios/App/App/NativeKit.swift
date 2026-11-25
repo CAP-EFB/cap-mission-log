@@ -229,6 +229,21 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         if #available(iOS 14.0, *), let picker = toolPicker as? PKToolPicker {
             picker.setVisible(visible, forFirstResponder: view)
         }
+        if visible {
+            letTapsThrough(view.window)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak view] in self.letTapsThrough(view?.window) }
+        }
+    }
+
+    /// While the canvas is first responder (which the tool palette needs), UIKit puts a
+    /// tap-to-dismiss-the-keyboard recognizer on the window that cancels the touches it
+    /// sees, and every SwiftUI button on the page (the sketch controls, the tab bar, the
+    /// header) then never gets its tap. The recognizer still fires; it just stops
+    /// taking the touch away from the button under it.
+    private func letTapsThrough(_ window: UIWindow?) {
+        for g in window?.gestureRecognizers ?? [] where type(of: g) == UITapGestureRecognizer.self {
+            g.cancelsTouchesInView = false
+        }
     }
 
     func hide() {
