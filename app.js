@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.49.0';
+const APP_VERSION = '1.50.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -46,17 +46,6 @@ const QUICK = [
     icon: '<path d="M3 20h18"/><path d="M5 5 18 15"/><path d="M18.5 8.5V15.5H11.5"/>' },
   { kind: 'shut-down',    label: 'Shut Down',      // stop
     icon: '<circle cx="12" cy="12" r="9"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/>' }
-];
-
-const STANDARD_FREQS = [
-  ['Flight Watch', '122.0'],
-  ['Wx Briefing', '800-WX-BRIEF'],
-  ['Flight Service', '122.2'],
-  ['CAP Natl Ops', '888.211.1812'],
-  ['Air-to-Air', '122.75 / 122.85'],
-  ['CAP Ops Fax Back', '334.953.2599'],
-  ['Multicom', '122.9 / 123.1'],
-  ['AFRCC (missions only)', '804.764.8117']
 ];
 
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -1808,12 +1797,6 @@ function aviationCellsFor(south, west, north, east) {
   return cells;
 }
 
-function altText(val, code) {
-  if (code === 'SFC' || (val === 0 && code !== 'MSL')) return 'SFC';
-  if (val == null || val === '') return '';
-  return Math.round(Number(val) / 100) + (code === 'AGL' ? ' AGL' : '');
-}
-
 const AIRSPACE_STYLE = {
   B: { color: '#1f5fbf', weight: 2.6, dashArray: null, fillOpacity: 0.04 },
   C: { color: '#a8287d', weight: 2.6, dashArray: null, fillOpacity: 0.04 },
@@ -2354,7 +2337,6 @@ const AIRCRAFT_EQUIPMENT = [['aeronet', 'AERONet'], ['capFm', 'CAP FM Radio'], [
   ['survivalKit', 'Survival Kit'], ['satPhone', 'Sat Phone'], ['vor', 'VOR'], ['dme', 'DME'], ['autopilot', 'Autopilot'],
   ['gps', 'GPS'], ['flir', 'FLIR'], ['becker', 'Becker / Rho Theta DF'], ['ltronics', 'L-Tronics DF'],
   ['repeater', 'Tactical Repeater'], ['lifeRaft', 'Life Raft & Vests'], ['other', 'Other']];
-const AIRCRAFT_OWNERS = ['CAP', 'Member Owned'];
 const DEBRIEF_ATTACHMENTS = [['orm', 'AIF ORM Matrix'], ['recon104b', 'CAPF 104b Recon Summary'],
   ['ics214', 'ICSF 214 Unit Log'], ['receipts', 'Receipts'], ['sar104a', 'CAPF 104a SAR Results Worksheet'], ['other', 'Other']];
 const BRIEF_WEATHER = [['currentLocal', 'Current Local'], ['currentEnroute', 'Current Enroute'],
@@ -3005,6 +2987,11 @@ function syncWakeLock() {
 function toast(message, actionLabel, action) {
   // the native Missions list covers the page's toast: it shows the message itself
   if (nativeMissionsOn && !actionLabel) { Native.MissionLog.missionsToast({ text: message }).catch(() => {}); return; }
+  if (nativeBriefOn) {
+    briefToastAction = actionLabel ? action : null;
+    Native.MissionLog.briefToast({ text: message, action: actionLabel || '' }).catch(() => {});
+    return;
+  }
   const el = $('#toast');
   if (!el) return;
   el.innerHTML = '<span>' + esc(message) + '</span>' +
@@ -3395,19 +3382,9 @@ function missionsInOrder() {
   return state.missions.slice().sort((x, y) => (y.createdAt || 0) - (x.createdAt || 0));
 }
 
-function showScreen(screen) {
-  if (sketchCtl) sketchCtl.flush();
-  if (sigCtl) sigCtl.flush();
-  closeSheet();
-  activeTab = screen;
-  render();
-  window.scrollTo({ top: 0, behavior: 'auto' });
-}
-
 function missionTitle(mission) {
   return mission.number || 'Mission';
 }
-
 
 /* ---------- Missions tab ----------
    The first tab: the picked mission with its sorties, then every other mission
@@ -3824,138 +3801,37 @@ function sarColumnHTML(log, column) {
     </div>`;
 }
 
-/* ---------- Brief: sections in a split view ----------
-   Like Settings: the sections down the left, each with a ring for how much of
-   it is filled in and a line of what is there; the picked section's fields on
-   the right, with Previous and Next. The sections are the Brief's own cards,
-   cut from planSectionsHTML(), so the fields and the CAPF 104 stay as they are. */
-let briefSectionKey = '';
-let briefNavTimer = null;
-
-// How much of a section is filled in: its text fields and pickers. Tick boxes
-// are answers either way, and a crew seat's role always has one, so neither counts.
-function briefFill(el) {
-  const fields = [...el.querySelectorAll('input[data-bind]:not([type=checkbox]):not([type=radio]):not([type=hidden]), select[data-bind]:not([data-rerender]), textarea[data-bind]')];
-  const filled = fields.filter(f => String(f.value || '').trim());
-  const sub = filled.slice(0, 3).map(f => {
-    const v = f.tagName === 'SELECT' ? (f.selectedOptions[0] ? f.selectedOptions[0].textContent : f.value) : f.value;
-    return String(v).trim();
-  }).filter(v => v && !/^--/.test(v));
-  return { total: fields.length, filled: filled.length, summary: sub.join(' · ') };
-}
-
-function briefSections(log) {
-  const tpl = document.createElement('template');
-  tpl.innerHTML = planSectionsHTML(log);
-  const stack = tpl.content.querySelector('.stack');
-  return [...(stack ? stack.children : [])].filter(el => el.tagName === 'SECTION').map((el, i) => {
-    const h2 = el.querySelector('h2');
-    const title = el.id === 'sortie-card' ? 'Sortie' : (h2 ? h2.textContent.trim() : 'Section ' + (i + 1));
-    return Object.assign({ key: el.id || slug(title), title, el }, briefFill(el));
-  });
-}
-
-function briefRing(fill) {
-  if (!fill.total) return '<span class="bring none" aria-hidden="true"></span>';
-  const f = fill.filled / fill.total;
-  if (f >= 1) return '<span class="bring done" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"/><path d="m7 12.5 3.2 3.2L17 9" fill="none"/></svg></span>';
-  const c = 2 * Math.PI * 9;
-  const arc = f > 0 ? `<circle class="arc" cx="12" cy="12" r="9" stroke-dasharray="${(c * f).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 12 12)"/>` : '';
-  return `<span class="bring" aria-hidden="true"><svg viewBox="0 0 24 24"><circle class="track" cx="12" cy="12" r="9"/>${arc}</svg></span>`;
-}
-
-function briefNavHTML(sections, cur) {
-  const counted = sections.filter(x => x.total);
-  const filled = counted.reduce((n, x) => n + x.filled, 0);
-  const total = counted.reduce((n, x) => n + x.total, 0);
-  const started = counted.filter(x => x.filled).length;
-  const pct = total ? Math.round(100 * filled / total) : 0;
-  return `<nav class="brief-nav" aria-label="Brief sections">
-      <div class="brief-progress">
-        <div class="bp-top"><strong>Brief</strong><span>${started} of ${counted.length} started</span></div>
-        <div class="bp-bar"><i style="width:${pct}%"></i></div>
-      </div>
-      <div class="brief-list">
-        ${sections.map(x => `<button type="button" class="brief-item${x === cur ? ' active' : ''}" data-act="brief-section" data-key="${esc(x.key)}">
-          ${briefRing(x)}
-          <span class="bi-text"><span class="bi-title">${esc(x.title)}</span><span class="bi-sub">${esc(x.total ? (x.summary || 'Not started') : 'Tap to open')}</span></span>
-        </button>`).join('')}
-      </div>
-    </nav>`;
-}
-
-function planView(log) {
-  const sections = briefSections(log);
-  const cur = sections.find(x => x.key === briefSectionKey) || sections[0];
-  briefSectionKey = cur.key;
-  const i = sections.indexOf(cur);
-  const prev = sections[i - 1];
-  const next = sections[i + 1];
-  if (NATIVE_BRIEF[cur.key]) {
-    return `<div class="page-fill brief-split">
-    ${briefNavHTML(sections, cur)}
-    <div class="brief-pane native" id="brief-pane"><div class="brief-native" id="brief-native"></div></div>
-  </div>`;
-  }
-  return `<div class="page-fill brief-split">
-    ${briefNavHTML(sections, cur)}
-    <div class="brief-pane" id="brief-pane">
-      ${cur.el.outerHTML}
-      <div class="brief-steps">
-        ${prev ? `<button type="button" class="btn" data-act="brief-section" data-key="${esc(prev.key)}">← ${esc(prev.title)}</button>` : '<span></span>'}
-        ${next ? `<button type="button" class="btn primary" data-act="brief-section" data-key="${esc(next.key)}">Next: ${esc(next.title)} →</button>` : ''}
-      </div>
-    </div>
-  </div>`;
-}
-
-/* Brief sections drawn natively (SwiftUI) over the pane. Each is described
-   here as groups of rows; the native form sends every edit back as a path and
-   value, saved into the sortie like the web fields were. */
-const NATIVE_BRIEF = {
-  aircraft: log => {
-    const a = log.aircraftInfo;
-    return [
-      { title: 'Aircraft', rows: [
-        { kind: 'text', path: 'aircraft', label: 'Tail No.', placeholder: 'N123CP', caps: 'characters', value: log.aircraft },
-        { kind: 'text', path: 'callsign', label: 'Call Sign', placeholder: 'CAP1234', caps: 'characters', value: log.callsign },
-        { kind: 'text', path: 'aircraftInfo.type', label: 'Type', placeholder: 'C182T', caps: 'characters', value: a.type },
-        { kind: 'text', path: 'aircraftInfo.tas', label: 'TAS', placeholder: '110', keyboard: 'number', unit: 'kt', value: a.tas },
-        { kind: 'text', path: 'aircraftInfo.color', label: 'Color / Description', placeholder: 'White, blue stripe', caps: 'sentences', value: a.color },
-        { kind: 'text', path: 'aircraftInfo.fuelHours', label: 'Fuel', placeholder: '4.5', keyboard: 'decimal', unit: 'hours', value: a.fuelHours },
-        { kind: 'text', path: 'aircraftInfo.homeBase', label: 'Home Base', placeholder: 'KBED', caps: 'characters', value: a.homeBase },
-        { kind: 'choice', path: 'aircraftInfo.owner', label: 'Owner', options: AIRCRAFT_OWNERS.map(o => ({ key: o, label: o })), value: a.owner }
-      ] },
-      { title: 'Aircraft & aircrew equipment', footer: 'Tick what is on board, as on the CAPF 104.', rows: [
-        { kind: 'chips', path: 'aircraftInfo.equipment', label: '', options: AIRCRAFT_EQUIPMENT.map(([key, label]) => ({ key, label })), values: a.equipment },
-        { kind: 'text', path: 'aircraftInfo.equipmentOther', label: 'Other equipment', placeholder: 'None', caps: 'sentences', value: a.equipmentOther }
-      ] }
-    ];
-  }
-};
-
+/* ---------- Brief ----------
+   Native (BriefScreen.swift): the sections down the left with how much of
+   each is filled in, the picked one's fields on the right. The page hands it
+   the sortie and saves each edit it sends back; it also carries out what
+   touches more than the sortie's fields (copy or delete the sortie, the
+   ForeFlight import, clearing the corners with Undo). */
+let briefSectionKey = 'sortie';
 let nativeBriefOn = false;
 let briefObserver = null;
+let briefToastAction = null;
+
+function planView() {
+  return '<div class="page-fill brief-host" id="brief-native"></div>';
+}
+
+// The sortie without what the Brief does not show (photos, sketches, the track).
+function briefSortieJSON(log) {
+  const copy = Object.assign({}, log);
+  ['entries', 'observations', 'sketches', 'track', 'notes', 'debrief', 'signoff', 'ops', 'times'].forEach(key => { delete copy[key]; });
+  return JSON.stringify(copy);
+}
 
 function showNativeBrief() {
   const el = $('#brief-native');
   const log = activeSortie();
   if (!el || !log) return;
-  const sections = briefSections(log);
-  const i = sections.findIndex(x => x.key === briefSectionKey);
-  const cur = sections[i];
-  if (!cur || !NATIVE_BRIEF[cur.key]) return;
-  const prev = sections[i - 1], next = sections[i + 1];
   const r = el.getBoundingClientRect();
   nativeBriefOn = true;
   Native.MissionLog.briefShow({
     x: r.left, y: r.top, width: r.width, height: r.height,
-    data: JSON.stringify({
-      dark: appDark(), key: cur.key, title: cur.title, subtitle: cur.summary || '',
-      prev: prev ? prev.key : null, prevTitle: prev ? prev.title : null,
-      next: next ? next.key : null, nextTitle: next ? next.title : null,
-      groups: NATIVE_BRIEF[cur.key](log)
-    })
+    sortie: briefSortieJSON(log), dark: appDark(), current: briefSectionKey, hasPlan: !!log.fpl
   }).then(() => { if ($('#overlay').classList.contains('show')) nativeBriefVisible(false); })
     .catch(err => console.warn('[brief]', err));
   if (briefObserver) briefObserver.disconnect();
@@ -3981,267 +3857,40 @@ function nativeBriefVisible(visible) {
   if (nativeBriefOn) Native.MissionLog.briefVisible({ visible }).catch(() => {});
 }
 
+const BRIEF_ACTIONS = {
+  'dup-sortie': () => duplicateSortie(),
+  'del-log': () => { const log = activeSortie(); if (log) deleteLog(log.id, true); },
+  'sar-import-fpl': () => importForeFlightArea(),
+  'sar-clear-corners': () => actions['sar-clear-corners'](),
+  'track-map': () => actions['track-map']()
+};
+
 Native.MissionLog.addListener('briefAction', data => {
   const log = activeSortie();
   if (!log) return;
-  if (data.act === 'goto') {
-    briefSectionKey = data.key;
-    render();
+  if (data.act === 'goto') { briefSectionKey = data.key; return; }
+  if (data.act === 'toastAction') {
+    const run = briefToastAction;
+    briefToastAction = null;
+    if (typeof run === 'function') run();
+    return;
+  }
+  if (data.act === 'action') {
+    const run = BRIEF_ACTIONS[data.name];
+    if (run) run(data.arg);
+    else console.warn('[brief] unknown action', data.name);
     return;
   }
   if (data.act === 'set' && typeof data.path === 'string') {
     setPath(log, data.path, data.value);
-    if (/^(aircraft|callsign)$/.test(data.path)) renderStrip();
-    updateBriefNav();
+    if (/^(sortie|aircraft|callsign|crew)/.test(data.path)) renderStrip();
     save();
   }
 });
 
-// While typing on Brief, the rings and the progress follow (the fields are
-// saved by the input handler first, so the sections are re-read from the log).
-function updateBriefNav() {
-  clearTimeout(briefNavTimer);
-  briefNavTimer = setTimeout(() => {
-    const nav = $('.brief-nav');
-    if (activeTab !== 'plan' || !nav || !activeSortie()) return;
-    const sections = briefSections(activeLog());
-    const cur = sections.find(x => x.key === briefSectionKey) || sections[0];
-    const list = nav.querySelector('.brief-list');
-    const scroll = list ? list.scrollTop : 0;
-    nav.outerHTML = briefNavHTML(sections, cur);
-    const fresh = $('.brief-nav .brief-list');
-    if (fresh) fresh.scrollTop = scroll;
-  }, 250);
-}
-
-// Every Brief section, as one page of cards (the split view picks one at a time).
-function planSectionsHTML(log) {
-  const crew = log.crew;
-  const sar = log.sar;
-  const navRows = log.navAids.map((nav, i) => `<div class="nav-row">
-    <span class="num">${i + 1}</span>
-    <input class="input" data-bind="navAids.${i}.ident" value="${esc(nav.ident)}" placeholder="Identifier" autocapitalize="characters" aria-label="Nav aid ${i + 1} identifier">
-    <input class="input mono" data-bind="navAids.${i}.freq" value="${esc(nav.freq)}" placeholder="Frequency" inputmode="decimal" aria-label="Nav aid ${i + 1} frequency">
-    <input class="input mono radial" data-bind="navAids.${i}.radial" value="${esc(nav.radial)}" placeholder="Radial" inputmode="numeric" aria-label="Nav aid ${i + 1} radial">
-    <button type="button" class="row-del" data-act="del-navaid" data-index="${i}" aria-label="Delete nav aid">×</button>
-  </div>`).join('');
-
-  const mission = missionOf(log);
-  return `<div class="stack">
-    <section class="card" id="sortie-card">
-      <div class="card-head">
-        <div class="head-left"><h2>${esc(sortieLabel(log, missionSorties(log).indexOf(log)))}</h2></div>
-        <span class="muted small">${esc([mission.number, mission.symbol].filter(Boolean).join(' / '))}</span>
-      </div>
-      <div class="form-grid">
-        ${field('Sortie No.', textInput('sortie', log.sortie, { autocap: 'characters', placeholder: 'A0001' }))}
-        ${field('Sortie Type', selectInput('sortieType', log.sortieType, SORTIE_TYPES, 'Sortie Type'))}
-        ${field('Sortie Objective', textInput('brief.objective', log.brief.objective))}
-        ${field('Area of Operations', textInput('brief.areaOfOps', log.brief.areaOfOps))}
-        ${field('Dep. Airport', textInput('depAirport', log.depAirport, { autocap: 'characters', placeholder: 'KBED' }))}
-        ${field('Dest. Airport', textInput('destAirport', log.destAirport, { autocap: 'characters', placeholder: 'KBED' }))}
-        ${field('ETD (Z)', textInput('brief.etd', log.brief.etd, { className: 'mono', norm: 'time', inputmode: 'numeric', maxlength: 4, placeholder: 'HHMM' }))}
-        ${field('ETE', textInput('brief.ete', log.brief.ete, { className: 'mono', placeholder: '1+30' }))}
-        ${field('Tracking No.', textInput('sar.tracking', sar.tracking, { className: 'mono', autocap: 'characters' }))}
-      </div>
-      <div class="btn-row" style="margin-top:14px">
-        <button type="button" class="btn small" data-act="dup-sortie">Copy sortie</button>
-        <button type="button" class="btn small danger" data-act="del-log">Delete sortie</button>
-      </div>
-    </section>
-    <section class="card" id="crew-card">
-      <div class="card-head">
-        <div class="head-left"><h2>Crew</h2><span class="count-badge">${crew.length}</span></div>
-      </div>
-      <div class="crew-list">
-        ${crew.map((m, i) => `<div class="crew-item"><div class="crew-row">
-          <select class="input" data-bind="crew.${i}.role" data-rerender aria-label="Role">
-            ${CREW_ROLES.map(([key, label]) => `<option value="${key}" ${m.role === key ? 'selected' : ''} title="${esc(label)}">${key}</option>`).join('')}
-          </select>
-          <input class="input" data-bind="crew.${i}.name" value="${esc(m.name)}" placeholder="Name" autocapitalize="characters" aria-label="Name">
-          <input class="input mono" data-bind="crew.${i}.capid" value="${esc(m.capid)}" placeholder="CAPID" inputmode="numeric" aria-label="CAPID">
-          <button type="button" class="row-del" data-act="del-crew" data-index="${i}" aria-label="Remove crew member">×</button>
-        </div>
-        ${checkChips('crew.' + i + '.quals', qualsFor(m).map(q => [q, q, QUAL_NAMES[q]]), m.quals, 'Qualifications')}
-        </div>`).join('') || '<div class="empty"><strong>No crew yet</strong>Add each crew member with the buttons below.</div>'}
-      </div>
-      <div class="btn-row" style="margin-top:10px">
-        ${CREW_ROLE_KEYS.map(role => `<button type="button" class="btn small" data-act="add-crew" data-role="${role}">+ ${role}</button>`).join('')}
-      </div>
-      <div class="sketch-hint">Tick the qualifications each seat needs, as on the CAPF 104 manifest.</div>
-      <div class="form-grid" style="margin-top:14px">
-        ${field('Crew Contact (Phone, Email, etc.)', textInput('crewContact', log.crewContact), 'span-2')}
-        ${field('Reporting MO / MP / MS', textInput('sar.reporter', sar.reporter, { placeholder: 'Name' }))}
-        ${field('Reporting CAPID', textInput('sar.reporterCapid', sar.reporterCapid, { className: 'mono', inputmode: 'numeric' }))}
-      </div>
-    </section>
-
-    <section class="card" id="brief-card">
-      <div class="card-head">
-        <div class="head-left"><h2>Brief</h2></div>
-        <span class="muted small">From the WMIRS sortie brief</span>
-      </div>
-      ${textAreaField('Sortie Objectives', 'objectives', log.objectives, 1000)}
-      ${textAreaField('Sortie Deliverables', 'deliverables', log.deliverables, 1000)}
-      ${textAreaField('Actions To Be Taken on Objectives & Deliverables', 'brief.actions', log.brief.actions, 1000)}
-      ${textAreaField('Route Of Flight', 'route', log.route, 1000)}
-    </section>
-
-    ${aircraftCardHTML(log)}
-
-    <section class="card">
-      <div class="card-head"><div class="head-left"><h2>Flight profile</h2></div></div>
-      <div class="form-grid">
-        ${field('Sectional', textInput('sectional', log.sectional, { placeholder: 'Charlotte' }))}
-        ${field('Altitude Assignment', textInput('altitude', log.altitude, { placeholder: '3500' }))}
-        ${field('Airspeed Expected', textInput('airspeed', log.airspeed, { placeholder: '110' }))}
-      </div>
-      ${textAreaField('Altitude Restrictions', 'brief.altitudeRestrictions', log.brief.altitudeRestrictions, 500)}
-      ${textAreaField('Airspeed Restrictions', 'brief.airspeedRestrictions', log.brief.airspeedRestrictions, 500)}
-    </section>
-
-    <section class="card">
-      <div class="card-head"><div class="head-left"><h2>Safety</h2></div><span class="muted small">CAPF 104 briefing</span></div>
-      ${BRIEF_SAFETY.map(([key, label, max]) => textAreaField(label, 'brief.' + key, log.brief[key], max)).join('')}
-      ${textAreaField('Other Aircraft in Area (Location & Callsign)', 'brief.otherAircraft', log.brief.otherAircraft, 500)}
-      ${textAreaField('Ground Teams in Area (Location & Callsign)', 'brief.groundTeams', log.brief.groundTeams, 500)}
-    </section>
-
-    <section class="card">
-      <div class="card-head"><div class="head-left"><h2>Weather</h2></div><span class="muted small">Current &amp; forecast</span></div>
-      <div class="form-grid">
-        ${BRIEF_WEATHER.map(([key, label]) => `<label class="field"><span>${esc(label)}</span>
-          <textarea class="input obs-text" data-bind="brief.weather.${key}" data-autogrow rows="2">${esc(log.brief.weather[key])}</textarea></label>`).join('')}
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-head"><div class="head-left"><h2>Flight plan &amp; risk</h2></div></div>
-      <div class="check-grid">
-        ${checkRow('brief.fpRequired', 'Flight Plan Required', log.brief.fpRequired)}
-        ${checkRow('brief.fpFiled', 'Flight Plan Filed', log.brief.fpFiled)}
-        ${checkRow('brief.fpOpened', 'Flight Plan Opened', log.brief.fpOpened)}
-        ${checkRow('brief.ormComplete', 'ORM Matrix Complete', log.brief.ormComplete)}
-        ${checkRow('brief.riskApproval', 'Risk Assessment Approval', log.brief.riskApproval)}
-      </div>
-      <div class="field"><span>Risk Assessment</span>${sarChoice('brief.riskLevel', log.brief.riskLevel, RISK_LEVELS)}</div>
-      <div style="margin-top:12px">${textAreaField('Special Instructions (Including Risk Mitigation Procedures)', 'brief.specialInstructions', log.brief.specialInstructions, 1000)}</div>
-      <div class="sketch-hint">Flight Plan Closed is on Debrief.</div>
-    </section>
-
-    <section class="card">
-      <div class="card-head"><div class="head-left"><h2>Releasing officers</h2></div></div>
-      <div class="form-grid">
-        ${field('Briefer', textInput('brief.briefer', log.brief.briefer, { placeholder: 'Name' }))}
-        ${field('Briefer CAPID', textInput('brief.brieferCapid', log.brief.brieferCapid, { className: 'mono', inputmode: 'numeric' }))}
-        ${field('Flight Release Officer', textInput('brief.fro', log.brief.fro, { placeholder: 'Name' }))}
-        ${field('FRO CAPID', textInput('brief.froCapid', log.brief.froCapid, { className: 'mono', inputmode: 'numeric' }))}
-      </div>
-      ${checkRow('brief.phoneBriefing', 'Phone briefing', log.brief.phoneBriefing)}
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <div class="head-left"><h2>Search area</h2></div>
-        <div class="btn-row" style="margin:0">
-          ${log.fpl ? '<button class="btn small" data-act="track-map">Show on chart</button>' : ''}
-          <button class="btn small" data-act="sar-import-fpl">Import from ForeFlight</button>
-        </div>
-      </div>
-      <div class="note-strip" style="margin-top:0;margin-bottom:12px">
-        To fill the corners from a ForeFlight search pattern: in ForeFlight open the flight plan, tap Edit, Send To, Share FPL File and save it to Files, then import that file here.
-      </div>
-      <div class="form-grid">
-        ${field('Name', textInput('sar.areaName', sar.areaName))}
-        ${field('Grid', textInput('grid', log.grid, { className: 'mono', autocap: 'characters' }))}
-      </div>
-      ${SAR_CORNERS.map(([key, label]) => `
-        <div class="subhead">${esc(label)} corner</div>
-        <div class="form-grid">
-          ${coordField('Latitude', 'sar.corners.' + key + '.lat', sar.corners[key].lat, true)}
-          ${coordField('Longitude', 'sar.corners.' + key + '.lon', sar.corners[key].lon, false)}
-        </div>`).join('')}
-      <div class="subhead">Entry point</div>
-      <div class="form-grid">
-        ${coordField('Latitude', 'entry.lat', log.entry.lat, true)}
-        ${coordField('Longitude', 'entry.lon', log.entry.lon, false)}
-      </div>
-      <div class="gps-row">
-        <button type="button" class="mini" data-act="copy-entry">Copy to exit</button>
-      </div>
-      <div class="subhead">Exit point</div>
-      <div class="form-grid">
-        ${coordField('Latitude', 'exit.lat', log.exit.lat, true)}
-        ${coordField('Longitude', 'exit.lon', log.exit.lon, false)}
-      </div>
-      <div class="btn-row" style="margin-top:12px">
-        <button class="btn small" data-act="sar-clear-corners">Clear corners</button>
-      </div>
-    </section>
-
-
-    <section class="card">
-      <div class="card-head">
-        <div class="head-left"><h2>Search plan</h2></div>
-        <span class="muted small">CAPF 104a · planned</span>
-      </div>
-      ${sarColumnHTML(log, 'planned')}
-    </section>
-
-    <section class="card">
-      <div class="card-head"><div class="head-left"><h2>Frequencies</h2></div></div>
-      <div class="form-grid">
-        <label class="field"><span>Main</span><input class="input mono" data-bind="radio.main" value="${esc(log.radio.main)}" placeholder="e.g. 123.45"></label>
-        <label class="field"><span>Guard</span><input class="input mono" data-bind="radio.guard" value="${esc(log.radio.guard)}" placeholder="121.5"></label>
-        <label class="field"><span>Air/Ground</span><input class="input mono" data-bind="radio.airGround" value="${esc(log.radio.airGround)}"></label>
-        <label class="field"><span>Air/Air</span><input class="input mono" data-bind="radio.airAir" value="${esc(log.radio.airAir)}"></label>
-        <label class="field"><span>Base Callsign</span><input class="input" data-bind="radio.baseCallsign" value="${esc(log.radio.baseCallsign)}" autocapitalize="characters"></label>
-        <label class="field"><span>Base Freq.</span><input class="input mono" data-bind="radio.baseFreq" value="${esc(log.radio.baseFreq)}"></label>
-        <label class="field"><span>ATIS / AWOS</span><input class="input mono" data-bind="radio.atis" value="${esc(log.radio.atis)}"></label>
-        <label class="field"><span>CTAF</span><input class="input mono" data-bind="radio.ctaf" value="${esc(log.radio.ctaf)}"></label>
-        <label class="field"><span>Unicom</span><input class="input mono" data-bind="radio.unicom" value="${esc(log.radio.unicom)}"></label>
-        <label class="field"><span>Other</span><input class="input mono" data-bind="radio.other" value="${esc(log.radio.other)}"></label>
-        <label class="field"><span>Base Telephone</span><input class="input mono" data-bind="brief.basePhone" value="${esc(log.brief.basePhone)}" inputmode="tel"></label>
-      </div>
-      <div style="margin-top:12px">${textAreaField('Required Radio Checks & Contacts', 'brief.radioChecks', log.brief.radioChecks, 500)}</div>
-      <div class="subhead">Standard</div>
-      <div class="freq-list">
-        ${STANDARD_FREQS.map(([label, value]) => `<div class="freq-row"><span class="fl">${esc(label)}</span><span class="fv">${esc(value)}</span></div>`).join('')}
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <div class="head-left"><h2>Nav aids</h2></div>
-        <button class="btn small" data-act="add-navaid">+ Row</button>
-      </div>
-      <div class="nav-grid">${navRows}</div>
-    </section>
-  </div>`;
-}
-
 /* Debrief, in the order of the WMIRS Air Sortie Debrief: flight plan closed,
    ATD / ATA, Hobbs and tach, fuel and oil, then the narrative and the sortie's
    effectiveness. The CAPF 104a search results follow. */
-function aircraftCardHTML(log) {
-  const a = log.aircraftInfo;
-  return `<section class="card">
-      <div class="card-head"><div class="head-left"><h2>Aircraft</h2></div></div>
-      <div class="form-grid">
-        ${field('Tail No.', textInput('aircraft', log.aircraft, { autocap: 'characters', placeholder: 'N123CP' }))}
-        ${field('Call Sign', textInput('callsign', log.callsign, { autocap: 'characters', placeholder: 'CAP1234' }))}
-        ${field('Type', textInput('aircraftInfo.type', a.type, { autocap: 'characters', placeholder: 'C182T' }))}
-        ${field('TAS (Knots)', textInput('aircraftInfo.tas', a.tas, { className: 'mono', inputmode: 'numeric' }))}
-        ${field('Color / Description', textInput('aircraftInfo.color', a.color))}
-        ${field('Fuel (In Hours)', textInput('aircraftInfo.fuelHours', a.fuelHours, { className: 'mono', inputmode: 'decimal' }))}
-        ${field('Home Base', textInput('aircraftInfo.homeBase', a.homeBase, { autocap: 'characters', placeholder: 'KBED' }))}
-        <div class="field"><span>Owner</span>${sarChoice('aircraftInfo.owner', a.owner, AIRCRAFT_OWNERS)}</div>
-      </div>
-      <div class="subhead">Aircraft &amp; aircrew equipment</div>
-      ${checkChips('aircraftInfo.equipment', AIRCRAFT_EQUIPMENT, a.equipment, 'Aircraft and aircrew equipment')}
-      <div class="form-grid" style="margin-top:10px">${field('Other equipment', textInput('aircraftInfo.equipmentOther', a.equipmentOther))}</div>
-    </section>`;
-}
 
 function debriefView(log) {
   const totals = timeTotals(log);
@@ -4488,27 +4137,18 @@ function fplCorners(points) {
 }
 
 function importForeFlightArea() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.style.display = 'none';
-  document.body.appendChild(input);
-  input.addEventListener('cancel', () => input.remove());
-  setTimeout(() => { if (input.isConnected) input.remove(); }, 300000);
-
-  input.addEventListener('change', async () => {
-    const file = input.files && input.files[0];
-    input.remove();
-    if (!file) return;
+  Native.MissionLog.pickFile().then(result => {
+    if (!result || !result.data) return;
     try {
-      const parsed = parseFplWaypoints(decodeTextBytes(new Uint8Array(await file.arrayBuffer())));
-      fplImport = { name: file.name, points: parsed.points, rule: parsed.rule };
+      const bytes = Uint8Array.from(atob(result.data), ch => ch.charCodeAt(0));
+      const parsed = parseFplWaypoints(decodeTextBytes(bytes));
+      fplImport = { name: result.name || 'flight plan', points: parsed.points, rule: parsed.rule };
       fplImportSheet();
     } catch (err) {
       console.warn('FPL import failed', err);
       toast('That file is not a ForeFlight FPL flight plan');
     }
-  });
-  input.click();
+  }).catch(err => { console.warn('[file]', err); toast('Could not open Files'); });
 }
 
 function fplImportSheet() {
@@ -5176,8 +4816,6 @@ function strokeWeight(stroke, zoom) {
   return Math.min(60, Math.max(1, stroke.w * Math.pow(2, zoom - stroke.z)));
 }
 
-
-
 // The page's picture for the PDF: exactly the view on screen (the chart at the
 // map's zoom, the search area and the lines), scaled to the page.
 
@@ -5816,15 +5454,6 @@ function textInput(path, value, options) {
     ${opts.autocap ? 'autocapitalize="' + esc(opts.autocap) + '"' : ''}
     ${opts.placeholder ? 'placeholder="' + esc(opts.placeholder) + '"' : ''}
     value="${esc(value)}">`;
-}
-
-function coordField(label, path, value, isLat) {
-  return `<label class="field"><span>${esc(label)}</span>
-    <input class="input mono" data-bind="${esc(path)}" data-coord="${isLat ? 'lat' : 'lon'}"
-      data-norm="coord" inputmode="decimal" value="${esc(value)}"
-      placeholder="${isLat ? 'N 35 30.00' : 'W 80 15.00'}">
-    <div class="coord-help"></div>
-  </label>`;
 }
 
 function sheetCoordField(label, id, value, isLat) {
@@ -6758,10 +6387,6 @@ function missionSorties(of) {
     .sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0));
 }
 
-function getPath(obj, path) {
-  return path.split('.').reduce((value, key) => (value == null ? value : value[key]), obj);
-}
-
 // Logs saved before 1.9.0 have no missionId: those with the same mission number
 // become sorties of one mission, the rest become one-sortie missions.
 function assignMissionIds(logs) {
@@ -7094,8 +6719,6 @@ function printLog() {
 }
 
 /* ---------- PDF export ---------- */
-
-
 
 function pdfSafe(value) {
   return String(value == null ? '' : value)
@@ -7962,8 +7585,6 @@ function resetAll() {
    Print
    ========================================================================= */
 
-
-
 /* =========================================================================
    Events
    ========================================================================= */
@@ -7978,12 +7599,6 @@ const actions = {
   'show-missions': () => switchTab('logbook'),
   'new-mission': () => openNewMissionSheet(),
   'dup-sortie': el => duplicateSortie(el.dataset.id),
-  'brief-section': el => {
-    briefSectionKey = el.dataset.key;
-    render();
-    const pane = $('#brief-pane');
-    if (pane) pane.scrollTop = 0;
-  },
   'goto-ops': () => {
     if (activeTab !== 'fly') switchTab('fly');
     setFlyLog(true, 'full');
@@ -8470,7 +8085,6 @@ document.addEventListener('input', event => {
   if (/^(sortie|aircraft|callsign|crew\.)/.test(path)) renderStrip();
   if (path === 'notes') updateNotesMeta();
   if (/^(sar\.corners|entry|exit)\./.test(path) && !mapSaveJob) renderOfflineMapsCard();
-  if (activeTab === 'plan') updateBriefNav();
 
   save();
 });

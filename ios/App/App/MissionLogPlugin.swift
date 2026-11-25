@@ -1,5 +1,6 @@
 import UIKit
 import SwiftUI
+import UniformTypeIdentifiers
 import Capacitor
 import CoreLocation
 import PencilKit
@@ -53,7 +54,9 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "briefShow", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "briefFrame", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "briefVisible", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "briefHide", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "briefHide", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "briefToast", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "pickFile", returnType: CAPPluginReturnPromise)
     ]
 
     /// A native form sheet: text fields and dates, with Cancel and a save
@@ -233,17 +236,20 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: Brief sections
 
-    /// A Brief section as a native form over its pane: the page describes the
-    /// section (groups of rows with their values) as JSON; each edit comes back
-    /// as a "briefAction" event {act: set, path, value} or {act: goto, key}.
+    /// The Brief, native, over its place in the web view. The page hands over
+    /// the sortie as JSON; each edit comes back as a "briefAction" event:
+    /// {act: set, path, value}, {act: goto, key}, {act: action, name, arg}.
     @objc func briefShow(_ call: CAPPluginCall) {
         let frame = rect(call)
-        guard let json = call.getString("data")?.data(using: .utf8),
-              let data = try? JSONDecoder().decode(BriefFormData.self, from: json) else { call.reject("bad section data"); return }
+        guard let json = call.getString("sortie")?.data(using: .utf8),
+              let doc = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] else { call.reject("bad sortie"); return }
+        let dark = call.getBool("dark") ?? false
+        let current = call.getString("current") ?? "sortie"
+        let hasPlan = call.getBool("hasPlan") ?? false
         DispatchQueue.main.async {
             guard let host = self.bridge?.webView else { call.reject("no web view"); return }
             BriefPanel.shared.plugin = self
-            BriefPanel.shared.show(in: host, parent: self.bridge?.viewController, frame: frame, data: data)
+            BriefPanel.shared.show(in: host, parent: self.bridge?.viewController, frame: frame, doc: doc, dark: dark, current: current, hasPlan: hasPlan)
             call.resolve()
         }
     }
@@ -260,6 +266,24 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func briefHide(_ call: CAPPluginCall) {
         DispatchQueue.main.async { BriefPanel.shared.hide(); call.resolve() }
+    }
+
+    /// A message under the native Brief, with an optional button ("Undo").
+    @objc func briefToast(_ call: CAPPluginCall) {
+        let text = call.getString("text") ?? ""
+        let action = call.getString("action").flatMap { $0.isEmpty ? nil : $0 }
+        DispatchQueue.main.async { BriefPanel.shared.model.flash(text, undoLabel: action); call.resolve() }
+    }
+
+    /// Picks a file in Files; resolves {name, data (base64)} or {} when cancelled.
+    private var picker: FilePicker?
+    @objc func pickFile(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let parent = self.bridge?.viewController else { call.reject("no view controller"); return }
+            let picker = FilePicker { result in call.resolve(result); self.picker = nil }
+            self.picker = picker
+            picker.present(from: parent)
+        }
     }
 
     func briefAction(_ data: [String: Any]) {
@@ -1315,7 +1339,7 @@ final class MissionsModel: ObservableObject {
 }
 
 /// The app's colours, as in the web theme and the native forms.
-private struct MissionsPalette {
+struct MissionsPalette {
     let bg, card, text, muted, line, blue, blueSoft, green, greenSoft, navy, navy2: Color
     static func hex(_ v: UInt32, _ a: Double = 1) -> Color {
         Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255, opacity: a)
@@ -1905,69 +1929,6 @@ struct MissionDetailsView: View {
     }
 }
 
-// MARK: - Brief section form
-
-struct BriefFormData: Decodable {
-    struct Option: Decodable, Hashable { let key, label: String }
-    struct Row: Decodable, Identifiable {
-        let kind, path, label: String
-        let placeholder, caps, keyboard, unit, value: String?
-        let on: Bool?
-        let options: [Option]?
-        let values: [String: Bool]?
-        let limit: Int?
-        var id: String { kind + ":" + path }
-    }
-    struct Group: Decodable, Identifiable {
-        let title, footer: String?
-        let rows: [Row]
-        var id: String { (title ?? "") + rows.map(\.path).joined(separator: ",") }
-    }
-    let dark: Bool
-    let key, title, subtitle: String
-    let prev, prevTitle, next, nextTitle: String?
-    let groups: [Group]
-}
-
-final class BriefModel: ObservableObject {
-    @Published var data: BriefFormData?
-    @Published var text: [String: String] = [:]
-    @Published var flags: [String: Bool] = [:]
-    var send: ([String: Any]) -> Void = { _ in }
-
-    func apply(_ new: BriefFormData) {
-        var t: [String: String] = [:], f: [String: Bool] = [:]
-        for g in new.groups {
-            for r in g.rows {
-                if let v = r.value { t[r.path] = v }
-                if let on = r.on { f[r.path] = on }
-                for (k, v) in r.values ?? [:] { f[r.path + "." + k] = v }
-            }
-        }
-        text = t
-        flags = f
-        data = new
-    }
-
-    func textBinding(_ path: String) -> Binding<String> {
-        Binding(get: { self.text[path] ?? "" }, set: { v in
-            self.text[path] = v
-            self.send(["act": "set", "path": path, "value": v])
-        })
-    }
-    func flagBinding(_ path: String) -> Binding<Bool> {
-        Binding(get: { self.flags[path] ?? false }, set: { v in
-            self.flags[path] = v
-            self.send(["act": "set", "path": path, "value": v])
-        })
-    }
-    func choose(_ path: String, _ value: String) {
-        let next = text[path] == value ? "" : value   // tapping the chosen one clears it
-        text[path] = next
-        send(["act": "set", "path": path, "value": next])
-    }
-}
-
 /// Lays out views left to right, wrapping onto new lines (tick chips).
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
@@ -1992,167 +1953,6 @@ struct FlowLayout: Layout {
             x += size.width + spacing
             line = max(line, size.height)
         }
-    }
-}
-
-struct BriefFormView: View {
-    @ObservedObject var model: BriefModel
-    private var c: MissionsPalette { .of(model.data?.dark ?? false) }
-
-    var body: some View {
-        if let d = model.data {
-            Form {
-                ForEach(d.groups) { g in
-                    Section {
-                        ForEach(g.rows) { row($0) }
-                    } header: {
-                        if let t = g.title { Text(t) }
-                    } footer: {
-                        if let f = g.footer { Text(f) }
-                    }
-                    .listRowBackground(c.card)
-                }
-                Section {
-                    HStack(spacing: 12) {
-                        if let p = d.prev, let pt = d.prevTitle {
-                            Button { model.send(["act": "goto", "key": p]) } label: {
-                                Label(pt, systemImage: "chevron.left").lineLimit(1)
-                            }
-                            .buttonStyle(.bordered).buttonBorderShape(.capsule)
-                        }
-                        Spacer(minLength: 0)
-                        if let n = d.next, let nt = d.nextTitle {
-                            Button { model.send(["act": "goto", "key": n]) } label: {
-                                HStack(spacing: 6) { Text("Next: " + nt).lineLimit(1); Image(systemName: "chevron.right") }
-                            }
-                            .buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-                        }
-                    }
-                    .font(.body.weight(.semibold))
-                    .controlSize(.large)
-                }
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
-            }
-            .scrollContentBackground(.hidden)
-            .scrollDismissesKeyboard(.interactively)
-            .background(c.bg)
-            .tint(c.blue)
-            .id(d.key)   // a new section starts at the top
-        }
-    }
-
-    @ViewBuilder private func row(_ r: BriefFormData.Row) -> some View {
-        switch r.kind {
-        case "textarea":
-            VStack(alignment: .leading, spacing: 6) {
-                Text(r.label).font(.subheadline.weight(.semibold)).foregroundStyle(c.muted)
-                TextField(r.placeholder ?? "", text: model.textBinding(r.path), axis: .vertical)
-                    .lineLimit(2...8)
-                    .foregroundStyle(c.text)
-                if let limit = r.limit {
-                    let n = (model.text[r.path] ?? "").count
-                    Text("\(n) / \(limit)").font(.caption2.monospacedDigit())
-                        .foregroundStyle(n > limit ? .red : c.muted)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-            }
-            .padding(.vertical, 4)
-        case "choice":
-            HStack {
-                Text(r.label).foregroundStyle(c.text)
-                Spacer()
-                HStack(spacing: 6) {
-                    ForEach(r.options ?? [], id: \.self) { o in
-                        let on = model.text[r.path] == o.key
-                        Button { model.choose(r.path, o.key) } label: {
-                            Text(o.label).font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 12).padding(.vertical, 6)
-                                .background(Capsule().fill(on ? c.blue : c.blueSoft))
-                                .foregroundStyle(on ? .white : c.blue)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        case "toggle":
-            Toggle(r.label, isOn: model.flagBinding(r.path)).foregroundStyle(c.text)
-        case "chips":
-            VStack(alignment: .leading, spacing: 8) {
-                if !r.label.isEmpty { Text(r.label).font(.subheadline.weight(.semibold)).foregroundStyle(c.muted) }
-                FlowLayout(spacing: 8) {
-                    ForEach(r.options ?? [], id: \.self) { o in
-                        let binding = model.flagBinding(r.path + "." + o.key)
-                        Button { binding.wrappedValue.toggle() } label: {
-                            HStack(spacing: 5) {
-                                if binding.wrappedValue { Image(systemName: "checkmark").font(.caption.weight(.bold)) }
-                                Text(o.label)
-                            }
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(Capsule().fill(binding.wrappedValue ? c.blue : c.blueSoft))
-                            .foregroundStyle(binding.wrappedValue ? .white : c.blue)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-        default:
-            HStack {
-                Text(r.label).foregroundStyle(c.text)
-                Spacer(minLength: 16)
-                TextField(r.placeholder ?? "", text: model.textBinding(r.path))
-                    .multilineTextAlignment(.trailing)
-                    .textInputAutocapitalization(r.caps == "characters" ? .characters : r.caps == "words" ? .words : .sentences)
-                    .autocorrectionDisabled(r.caps == "characters")
-                    .keyboardType(r.keyboard == "number" ? .numberPad : r.keyboard == "decimal" ? .decimalPad : .default)
-                    .foregroundStyle(c.blue)
-                    .monospacedDigit()
-                if let unit = r.unit { Text(unit).foregroundStyle(c.muted) }
-            }
-        }
-    }
-}
-
-final class BriefPanel {
-    static let shared = BriefPanel()
-    weak var plugin: MissionLogPlugin?
-    let model = BriefModel()
-    private var host: UIHostingController<BriefFormView>?
-
-    init() {
-        model.send = { [weak self] data in self?.plugin?.briefAction(data) }
-    }
-
-    func show(in web: UIView, parent: UIViewController?, frame: CGRect, data: BriefFormData) {
-        model.apply(data)
-        let hosting: UIHostingController<BriefFormView>
-        if let existing = host {
-            hosting = existing
-        } else {
-            hosting = UIHostingController(rootView: BriefFormView(model: model))
-            hosting.view.backgroundColor = .clear
-            parent?.addChild(hosting)
-            web.addSubview(hosting.view)
-            hosting.didMove(toParent: parent)
-            host = hosting
-        }
-        if hosting.view.superview !== web { web.addSubview(hosting.view) }
-        hosting.overrideUserInterfaceStyle = data.dark ? .dark : .light
-        hosting.view.frame = frame
-        hosting.view.isHidden = false
-    }
-
-    func setFrame(_ frame: CGRect) { host?.view.frame = frame }
-    func setVisible(_ visible: Bool) { host?.view.isHidden = !visible }
-
-    func hide() {
-        guard let hosting = host else { return }
-        hosting.willMove(toParent: nil)
-        hosting.view.removeFromSuperview()
-        hosting.removeFromParent()
-        host = nil
     }
 }
 
@@ -2195,6 +1995,26 @@ final class MissionsPanel {
         hosting.removeFromParent()
         host = nil
     }
+}
+
+// MARK: - Files
+
+/// The document picker, for files such as a ForeFlight FPL saved to Files.
+final class FilePicker: NSObject, UIDocumentPickerDelegate {
+    let done: ([String: Any]) -> Void
+    init(done: @escaping ([String: Any]) -> Void) { self.done = done }
+
+    func present(from parent: UIViewController) {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.data, .xml, .item], asCopy: true)
+        picker.delegate = self
+        picker.allowsMultipleSelection = false
+        parent.present(picker, animated: true)
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first, let data = try? Data(contentsOf: url) else { done([:]); return }
+        done(["name": url.lastPathComponent, "data": data.base64EncodedString()])
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) { done([:]) }
 }
 
 // MARK: - Native data store
