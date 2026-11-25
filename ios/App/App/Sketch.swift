@@ -79,8 +79,11 @@ enum Sketches {
 /// The sketch pad's state for the screen: which page, and the map under a chart page.
 final class SketchModel: ObservableObject {
     @Published var index: [String: Int] = [:]
-    weak var map: MKMapView?
+    weak var map: MKMapView? { didSet { aviation = map.map { AviationLayer(map: $0) } } }
     var region: JSON?
+    var aviationOn = false
+    private var aviation: AviationLayer?
+    private var settle: DispatchWorkItem?
 
     func page(_ log: Sortie) -> (page: JSON, index: Int, count: Int) {
         let pages = log.list("sketches")
@@ -98,6 +101,12 @@ final class SketchModel: ObservableObject {
         let x = Util.num(v["x"]) ?? 0, y = Util.num(v["y"]) ?? 0, w = Util.num(v["width"]) ?? 0, h = Util.num(v["height"]) ?? 0
         let rect = MKMapRect(x: (ox + x / s) * f, y: (oy + y / s) * f, width: w / s * f, height: h / s * f)
         map.setVisibleMapRect(rect, animated: false)
+        // the airspace, airports and navaids on Topo and Terrain, once the page stops moving
+        guard aviationOn else { return }
+        settle?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.aviation?.update() }
+        settle = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
     /// Where the screen is, as the page's centre and zoom (kept as page.map).
@@ -283,7 +292,8 @@ struct SketchHost: UIViewRepresentable {
                 }
                 box.insertSubview(map, at: 0)
             }
-            model.map = map
+            if model.map !== map { model.map = map }
+            model.aviationOn = bg == "topo" || bg == "terrain"
             let minScale = max(pow(2, Double(7 - zb)), Double(box.bounds.width) / w, Double(box.bounds.height) / h)
             let zoom = max(start.2, Double(zb) + log2(minScale))
             let s = pow(2, zoom - Double(zb))
@@ -368,8 +378,13 @@ final class PlainOverlay: MKTileOverlay {
 
 final class SketchMapDelegate: NSObject, MKMapViewDelegate {
     static let shared = SketchMapDelegate()
+    func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+        (annotation as? AviationPoint).map { AviationLayer.view($0, mapView) }
+    }
+
     func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
         if let t = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: t) }
+        if let air = overlay as? AirspaceShape { return AviationLayer.renderer(air) }
         if let p = overlay as? MKPolygon {
             let r = MKPolygonRenderer(polygon: p); r.strokeColor = .systemPink; r.lineWidth = 2.5; return r
         }
