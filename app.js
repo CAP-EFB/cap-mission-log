@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.43.6';
+const APP_VERSION = '1.43.7';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3711,10 +3711,13 @@ function createSortie(mission, values, source) {
   }
   state.activeMissionId = mission.id;
   state.activeId = log.id;
-  activeTab = 'plan';   // check the copied brief
+  // added on Missions: it becomes the current sortie there; elsewhere, check its copied brief
+  if (activeTab !== 'logbook') {
+    activeTab = 'plan';
+    window.scrollTo(0, 0);
+  }
   save();
   render();
-  window.scrollTo(0, 0);
   toast(label + ' added' + (prev ? ' · crew and search area copied' : ' · set up its crew and search area'));
   return log;
 }
