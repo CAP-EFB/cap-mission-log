@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D4C0A01000000000000F004 /* Pdf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F003 /* Pdf.swift */; };
+		4D4C0A01000000000000F002 /* capf104.pdf in Resources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F001 /* capf104.pdf */; };
 		4D4C0A01000000000000001E /* Menu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000001D /* Menu.swift */; };
 		4D4C0A01000000000000001C /* Files.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000001B /* Files.swift */; };
 		4D4C0A01000000000000001A /* Sketch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A010000000000000019 /* Sketch.swift */; };
@@ -61,6 +63,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		4D4C0A01000000000000F003 /* Pdf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pdf.swift; sourceTree = "<group>"; };
+		4D4C0A01000000000000F001 /* capf104.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; path = capf104.pdf; sourceTree = "<group>"; };
 		4D4C0A01000000000000001D /* Menu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Menu.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000001B /* Files.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Files.swift; sourceTree = "<group>"; };
 		4D4C0A010000000000000019 /* Sketch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sketch.swift; sourceTree = "<group>"; };
@@ -152,6 +156,8 @@
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				4D4C0A010000000000000001 /* MissionLogPlugin.swift */,
+				4D4C0A01000000000000F003 /* Pdf.swift */,
+				4D4C0A01000000000000F001 /* capf104.pdf */,
 				4D4C0A01000000000000001D /* Menu.swift */,
 				4D4C0A01000000000000001B /* Files.swift */,
 				4D4C0A010000000000000019 /* Sketch.swift */,
@@ -281,6 +287,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */,
+				4D4C0A01000000000000F002 /* capf104.pdf in Resources */,
 				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
 				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
@@ -306,6 +313,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				4D4C0A010000000000000002 /* MissionLogPlugin.swift in Sources */,
+				4D4C0A01000000000000F004 /* Pdf.swift in Sources */,
 				4D4C0A01000000000000001E /* Menu.swift in Sources */,
 				4D4C0A01000000000000001C /* Files.swift in Sources */,
 				4D4C0A01000000000000001A /* Sketch.swift in Sources */,

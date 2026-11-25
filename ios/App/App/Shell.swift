@@ -474,7 +474,7 @@ enum Actions {
         }
     }
 
-    static func print() { Toaster.shared.show("PDF export is moving to the native app") }
-    static func capf104() { Toaster.shared.show("The CAPF 104 is moving to the native app") }
+    static func print() { MissionPdf.share() }
+    static func capf104() { Capf104.share() }
     static func menu() { MenuSheet.present() }
 }
