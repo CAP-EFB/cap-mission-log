@@ -613,207 +613,26 @@ struct HobbsKeypad: View {
     let entryId: String
     let dark: Bool
     let done: () -> Void
-    @State private var hobbs = ""
-    @State private var tach = ""
-    @State private var onTach = false
-    @State private var fresh = true   // a suggested reading: the first digit replaces it
-    @State private var problem = ""
 
     /// Engine Start and Shut Down carry a tach reading as well.
     private static let tachKey = ["engine-start": "tachStart", "shut-down": "tachEnd"]
-    private var entry: JSON? { app.activeSortie?.entries.first { Util.str($0["id"]) == entryId } }
-    private var tachKey: String? { Self.tachKey[Util.str(entry?["kind"])] }
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text(Util.str(entry?["event"]).isEmpty ? "Hobbs" : Util.str(entry?["event"])).font(.headline)
-                Spacer()
-                Text(Zulu.fmt(Util.str(entry?["time"]))).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-            }
-            HStack(spacing: 8) {
-                meter("Hobbs", hobbs, active: !onTach) { switchTo(tach: false) }
-                if tachKey != nil { meter("Tach", tach, active: onTach) { switchTo(tach: true) } }
-            }
-            .frame(height: tachKey != nil ? 152 : 176)
-            let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫", "−0.1", "Clear", "+0.1"]
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(keys, id: \.self) { k in
-                    let aux = k.count > 1 || k == "⌫"
-                    Button { press(k) } label: {
-                        Text(k).font(aux ? .body.weight(.semibold) : .title2.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .foregroundStyle(aux ? Theme.blue : .primary)
-                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(aux ? Theme.blue.opacity(0.12) : Color.secondary.opacity(0.14)))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            if !problem.isEmpty { Text(problem).font(.footnote).foregroundStyle(.red) }
-            Text(tachKey != nil ? "On G1000 aircraft tach is ENG HOURS (ENGINE, then SYSTEM)." : "Type the reading, or adjust the last one with ±0.1.")
-                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            HStack {
-                Button("Skip") { done() }.glassButton()
-                Spacer()
-                if tachKey != nil && !onTach {
-                    Button("Next: tach") { switchTo(tach: true) }.glassButton(prominent: true)
-                } else {
-                    Button("Save") { save() }.glassButton(prominent: true)
-                }
-            }
-        }
-        .padding(16)
-        .frame(width: tachKey != nil ? 340 : 260)
-        .onAppear(perform: load)
-    }
-
-    private func meter(_ label: String, _ value: String, active: Bool, tap: @escaping () -> Void) -> some View {
-        Button(action: tap) { HobbsMeter(title: label == "Tach" ? "TACH" : "HOURS", value: value, active: active, suggested: active && fresh) }
-            .buttonStyle(.plain)
-            .accessibilityLabel(label + " " + (value.isEmpty ? "not entered" : value))
-    }
-
-    private func load() {
-        guard let log = app.activeSortie, let e = entry else { return }
-        hobbs = Util.str(e["hobbs"])
-        if let key = tachKey {
+        if let log = app.activeSortie, let e = log.entries.first(where: { Util.str($0["id"]) == entryId }) {
+            let key = Self.tachKey[Util.str(e["kind"])]
             // Shut Down starts from the Engine Start tach, ready to be adjusted upwards
-            let own = log.s("times." + key)
-            tach = !own.isEmpty ? own : key == "tachEnd" ? log.s("times.tachStart") : ""
-        }
-        fresh = true
-    }
-
-    private func switchTo(tach: Bool) {
-        onTach = tach
-        fresh = true
-    }
-
-    /// As on a calculator: a suggested reading is replaced by the first digit, while ⌫ and ±0.1 adjust it.
-    private func press(_ k: String) {
-        problem = ""
-        var value = onTach ? tach : hobbs
-        let decimals = value.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first?.count ?? 0
-        switch k {
-        case "+0.1", "−0.1":
-            guard let n = Double(value) else { return }
-            value = String(format: "%.\(max(1, decimals))f", max(0, n + (k == "+0.1" ? 0.1 : -0.1)))
-        case "Clear": value = ""
-        case "⌫": if !value.isEmpty { value.removeLast() }
-        case ".":
-            if fresh || value.isEmpty { value = "0." } else if !value.contains(".") { value += "." }
-        default:
-            if fresh { value = k }
-            else if value.count < 8 && !(value.contains(".") && decimals >= 2) { value += k }
-        }
-        fresh = false
-        if onTach { tach = value } else { hobbs = value }
-    }
-
-    private func save() {
-        let clean = { (v: String) -> String in var t = v.trimmingCharacters(in: .whitespaces); if t.hasSuffix(".") { t.removeLast() }; return t }
-        let h = clean(hobbs), t = clean(tach)
-        if !h.isEmpty && Double(h) == nil { problem = "Enter a valid Hobbs reading"; return }
-        if tachKey != nil && !t.isEmpty && Double(t) == nil { problem = "Enter a valid tach reading"; return }
-        guard let log = app.activeSortie, var v = entry else { done(); return }
-        v["hobbs"] = h
-        app.saveEntry(v, id: entryId)
-        if let key = tachKey { app.setLogField(log.id, "times." + key, t) }
-        done()
-    }
-}
-
-// MARK: - The reading as a panel hour meter
-
-/// A panel hour meter: a square bezel with mounting holes round a black face,
-/// the hourglass, an arc and HOURS in white, and a drum counter whose whole
-/// hours are white on black and tenths black on white. What has not been
-/// typed yet shows as faint zeros; the meter being typed into has a blue ring.
-struct HobbsMeter: View {
-    let title: String
-    let value: String
-    let active: Bool
-    let suggested: Bool
-
-    /// Whole-hour drums (at least four) and tenth drums (at least one); padding zeros are marked faint.
-    private var drums: (whole: [(String, Bool)], tenths: [(String, Bool)]) {
-        let parts = value.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        let whole = parts.first ?? "", frac = parts.count > 1 ? parts[1] : ""
-        let w = Array(repeating: ("0", true), count: max(0, 4 - whole.count)) + whole.map { (String($0), false) }
-        let f = frac.map { (String($0), false) } + Array(repeating: ("0", true), count: max(0, 1 - frac.count))
-        return (w, f)
-    }
-
-    var body: some View {
-        GeometryReader { geo in
-            let side = min(geo.size.width, geo.size.height)
-            let face = side * 0.86
-            ZStack {
-                // the bezel
-                RoundedRectangle(cornerRadius: side * 0.16, style: .continuous)
-                    .fill(LinearGradient(colors: [Color(white: 0.27), Color(white: 0.13)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .overlay(RoundedRectangle(cornerRadius: side * 0.16, style: .continuous).stroke(Color(white: 0.38), lineWidth: 1))
-                ForEach(0..<4, id: \.self) { i in
-                    Circle().fill(Color(white: 0.06))
-                        .overlay(Circle().stroke(Color(white: 0.32), lineWidth: 1))
-                        .frame(width: side * 0.09, height: side * 0.09)
-                        .offset(x: (i % 2 == 0 ? -1 : 1) * side * 0.39, y: (i < 2 ? -1 : 1) * side * 0.39)
+            let tach = key.map { k in !log.s("times." + k).isEmpty ? log.s("times." + k) : k == "tachEnd" ? log.s("times.tachStart") : "" }
+            MeterPad(title: Util.str(e["event"]).isEmpty ? "Hobbs" : Util.str(e["event"]), subtitle: Zulu.fmt(Util.str(e["time"])),
+                     readings: [MeterPad.Reading(label: "Hobbs", value: Util.str(e["hobbs"]))] + (tach.map { [MeterPad.Reading(label: "Tach", value: $0)] } ?? []),
+                     cancelLabel: "Skip") { values in
+                if let values {
+                    var v = e
+                    v["hobbs"] = values[0]
+                    app.saveEntry(v, id: entryId)
+                    if let key { app.setLogField(log.id, "times." + key, values[1]) }
                 }
-                // the face
-                Circle().fill(Color.black)
-                    .overlay(Circle().stroke(Color(white: 0.22), lineWidth: side * 0.025))
-                    .frame(width: face, height: face)
-                VStack(spacing: side * 0.025) {
-                    Image(systemName: "hourglass").font(.system(size: side * 0.1, weight: .bold)).foregroundStyle(.white)
-                    Arc().stroke(.white, lineWidth: max(1, side * 0.012)).frame(width: face * 0.62, height: side * 0.06)
-                    Text(title).font(.system(size: side * 0.11, weight: .bold)).foregroundStyle(.white)
-                    counter(side: side)
-                    Spacer().frame(height: side * 0.06)
-                }
-                .offset(y: side * 0.03)
+                done()
             }
-            .frame(width: side, height: side)
-            .overlay(RoundedRectangle(cornerRadius: side * 0.16, style: .continuous).stroke(active ? Theme.blue : .clear, lineWidth: 3))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .aspectRatio(1, contentMode: .fit)
-    }
-
-    private func counter(side: CGFloat) -> some View {
-        let d = drums
-        let w = side * 0.105, h = side * 0.15
-        return VStack(alignment: .trailing, spacing: 1) {
-            HStack(spacing: 1) {
-                ForEach(Array(d.whole.enumerated()), id: \.offset) { _, x in drum(x.0, faint: x.1, tenth: false, w: w, h: h) }
-                ForEach(Array(d.tenths.enumerated()), id: \.offset) { _, x in drum(x.0, faint: x.1, tenth: true, w: w, h: h) }
-            }
-            .padding(2)
-            .background(Color(white: 0.55))
-            .clipShape(RoundedRectangle(cornerRadius: 2))
-            Text("1/10").font(.system(size: side * 0.055, weight: .semibold)).foregroundStyle(.white)
-        }
-    }
-
-    /// One number wheel, shaded top and bottom so it reads as a cylinder.
-    private func drum(_ digit: String, faint: Bool, tenth: Bool, w: CGFloat, h: CGFloat) -> some View {
-        let ink: Color = tenth ? .black : .white
-        return Text(digit)
-            .font(.system(size: h * 0.78, weight: .semibold, design: .monospaced))
-            .foregroundStyle(faint ? ink.opacity(0.3) : (suggested ? ink.opacity(0.75) : ink))
-            .frame(width: w, height: h)
-            .background(tenth ? Color.white : Color.black)
-            .overlay(LinearGradient(stops: [.init(color: .black.opacity(0.55), location: 0), .init(color: .clear, location: 0.3),
-                                            .init(color: .clear, location: 0.7), .init(color: .black.opacity(0.55), location: 1)],
-                                    startPoint: .top, endPoint: .bottom))
-    }
-
-    private struct Arc: Shape {
-        func path(in r: CGRect) -> Path {
-            var p = Path()
-            p.move(to: CGPoint(x: r.minX, y: r.maxY))
-            p.addQuadCurve(to: CGPoint(x: r.maxX, y: r.maxY), control: CGPoint(x: r.midX, y: r.minY - r.height))
-            return p
         }
     }
 }
@@ -849,8 +668,7 @@ struct EntryEditor: View {
                     HStack {
                         Text("Hobbs")
                         Spacer()
-                        TextField("1234.5", text: $hobbs).keyboardType(.decimalPad).multilineTextAlignment(.trailing).monospacedDigit().frame(width: 110)
-                        Button("Last") { hobbs = app.activeSortie?.lastHobbs ?? "" }.glassButton().controlSize(.small)
+                        MeterField(label: "Hobbs", value: hobbs, suggestion: app.activeSortie?.lastHobbs ?? "") { hobbs = $0 }
                     }
                 }
                 Section {
@@ -961,9 +779,10 @@ struct ObservationEditor: View {
                                                 set: { app.setLog(log.id, "observations.\(i).text", $0) }), axis: .vertical)
                             .lineLimit(3...10)
                         HStack {
-                            TextField("Hobbs", text: Binding(get: { Util.str(app.activeSortie?.observations[safe: i]?["hobbs"]) },
-                                                             set: { app.setLog(log.id, "observations.\(i).hobbs", $0) }))
-                                .keyboardType(.decimalPad).monospacedDigit()
+                            Text("Hobbs")
+                            Spacer()
+                            MeterField(label: "Hobbs", value: Util.str(app.activeSortie?.observations[safe: i]?["hobbs"]),
+                                       suggestion: log.lastHobbs) { app.setLog(log.id, "observations.\(i).hobbs", $0) }
                         }
                     }
                     Section {
@@ -1189,7 +1008,8 @@ struct FlightLogSheet: View {
             }
             HStack {
                 field("time", "Time", .numberPad)
-                field("hobbs", "Hobbs", .decimalPad)
+                MeterField(label: "Hobbs", value: Util.str(app.activeSortie?.list("ops")[safe: i]?["hobbs"]), suggestion: log.lastHobbs,
+                           compact: true) { app.setLog(log.id, path + "hobbs", $0) }
                 field("fuel", "Fuel", .default)
                 field("altimeter", "Altimeter", .numberPad)
             }

@@ -31,8 +31,8 @@ enum DebriefCatalog {
             ]),
             BriefSection(key: "meters", title: "Hobbs & tach", icon: "gauge.with.dots.needle.33percent", groups: [
                 BriefGroup(id: "tach", title: "Tach", rows: [
-                    .text(path: "times.tachStart", label: "Tach start", placeholder: "5123.4", keyboard: .decimalPad),
-                    .text(path: "times.tachEnd", label: "Tach end", placeholder: "5124.7", keyboard: .decimalPad)
+                    .meter(path: "times.tachStart", label: "Tach start"),
+                    .meter(path: "times.tachEnd", label: "Tach end", suggestion: s.s("times.tachStart"))
                 ]),
                 BriefGroup(id: "meters", title: "Totals", footer: "Hobbs comes from the checkpoints; correct it under Times. In area is Out of Area minus In Area, and to / from is the rest, so the two add up to the total. On G1000 aircraft the tach reading is ENG HOURS.", rows: [
                     .info(label: "Hobbs start", value: shown(s.hobbs("engineStart"))),

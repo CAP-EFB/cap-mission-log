@@ -158,6 +158,8 @@ enum BriefRow {
     case timeRow(key: String, label: String)
     /// A text with a Now button that stamps the time ("time") or day and time ("datetime").
     case stamp(path: String, label: String, placeholder: String, kind: String)
+    /// A Hobbs or tach reading, typed on the hour-meter keypad.
+    case meter(path: String, label: String, suggestion: String = "")
 
     /// The path a filled-in ring counts, when it counts.
     var counted: String? {
@@ -168,6 +170,7 @@ enum BriefRow {
         case let .select(path, _, _, counts): return counts ? path : nil
         case let .timeRow(key, _): return "times.\(key).time"
         case let .stamp(path, _, _, _): return path
+        case let .meter(path, _, _): return path
         default: return nil
         }
     }
@@ -793,10 +796,13 @@ struct BriefScreen: View {
                 Text("Z").foregroundStyle(c.muted)
                 Button("Now") { focus = nil; model.set(tPath, Zulu.now()) }
                     .glassButton().controlSize(.small)
-                TextField("Hobbs", text: model.text(hPath))
-                    .keyboardType(.decimalPad).monospacedDigit().multilineTextAlignment(.trailing)
-                    .foregroundStyle(c.blue).frame(width: 84)
-                    .focused($focus, equals: hPath)
+                MeterField(label: label + " Hobbs", value: model.doc.string(hPath), suggestion: "", compact: true) { focus = nil; model.set(hPath, $0) }
+            }
+        case let .meter(path, label, suggestion):
+            HStack {
+                Text(label).foregroundStyle(c.text)
+                Spacer(minLength: 16)
+                MeterField(label: label, value: model.doc.string(path), suggestion: suggestion) { focus = nil; model.set(path, $0) }
             }
         case let .stamp(path, label, placeholder, kind):
             HStack {
