@@ -172,7 +172,7 @@ struct NotesTextView: UIViewRepresentable {
         tv.text = text
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:)))
         tap.delegate = context.coordinator
-        tap.cancelsTouchesInView = false   // taps in the text are the text view's: placing the cursor, selecting
+        tap.cancelsTouchesInView = false   // the text view still gets every tap: focus, double-tap to select, the menu
         tv.addGestureRecognizer(tap)
         editor.view = tv
         return tv
@@ -199,9 +199,18 @@ struct NotesTextView: UIViewRepresentable {
 
         @objc func tapped(_ g: UITapGestureRecognizer) {
             guard let tv = g.view as? UITextView else { return }
-            let y = g.location(in: tv).y
+            let point = g.location(in: tv)
+            let y = point.y
             let used = tv.layoutManager.usedRect(for: tv.textContainer).maxY + tv.textContainerInset.top
-            guard y > used, let font = tv.font else { return }
+            guard y > used, let font = tv.font else {
+                // in the text: the cursor goes exactly where the tap was, not to the nearest word
+                // edge as a text view puts it (after the text view's own tap has been handled)
+                DispatchQueue.main.async {
+                    guard tv.isFirstResponder, tv.selectedRange.length == 0, let at = tv.closestPosition(to: point) else { return }
+                    tv.selectedTextRange = tv.textRange(from: at, to: at)
+                }
+                return
+            }
             let lines = Int(((y - used) / font.lineHeight).rounded(.down))
             guard lines > 0 else { return }
             tv.text += String(repeating: "\n", count: lines)
@@ -212,12 +221,7 @@ struct NotesTextView: UIViewRepresentable {
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-        /// Only a tap below the last line is ours; anywhere in the text it never starts.
-        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-            guard let tv = g.view as? UITextView, let font = tv.font else { return false }
-            let used = tv.layoutManager.usedRect(for: tv.textContainer).maxY + tv.textContainerInset.top
-            return g.location(in: tv).y > used + font.lineHeight
-        }
+
     }
 }
 
