@@ -9,7 +9,34 @@ enum Theme {
     static let green = MissionsPalette.hex(0x24935a)
 }
 
+/// How much of the bottom the floating tab bar covers; screens keep their last
+/// rows and their own controls clear of it while drawing their content beneath.
+private struct TabBarInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    var tabBarInset: CGFloat {
+        get { self[TabBarInsetKey.self] }
+        set { self[TabBarInsetKey.self] = newValue }
+    }
+}
+
+private struct ClearOfTabBar: ViewModifier {
+    @Environment(\.tabBarInset) private var inset
+    func body(content: Content) -> some View {
+        content.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: inset) }
+    }
+}
+
+private struct AboveTabBar: ViewModifier {
+    @Environment(\.tabBarInset) private var inset
+    func body(content: Content) -> some View { content.padding(.bottom, inset) }
+}
+
 extension View {
+    /// For a scroll view running under the tab bar: its content can scroll clear of it.
+    func clearOfTabBar() -> some View { modifier(ClearOfTabBar()) }
+    /// For controls pinned to the bottom: they sit above the tab bar.
+    func aboveTabBar() -> some View { modifier(AboveTabBar()) }
+
     /// A glass surface behind the view, in `shape`, optionally tinted; interactive glass reacts to touch.
     @ViewBuilder
     func glass<S: Shape>(in shape: S, tint: Color? = nil, interactive: Bool = false) -> some View {

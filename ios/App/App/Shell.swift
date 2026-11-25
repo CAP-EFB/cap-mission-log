@@ -59,8 +59,9 @@ struct RootView: View {
             header.zIndex(1)   // its fade lies over the page
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                // the tab bar floats over the page, which scrolls on beneath it
-                .safeAreaInset(edge: .bottom, spacing: 0) { tabBar }
+                // the tab bar floats over the page, which runs on beneath it
+                .environment(\.tabBarInset, 74)
+                .overlay(alignment: .bottom) { tabBar }
         }
         .background(c.bg.ignoresSafeArea())
         .overlay(alignment: .bottom) { toast.view.padding(.bottom, 86) }

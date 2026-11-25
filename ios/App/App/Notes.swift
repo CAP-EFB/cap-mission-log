@@ -265,7 +265,8 @@ struct NotesScreen: View {
                                 .foregroundStyle(c.muted).padding(.horizontal, 21).padding(.top, 18).allowsHitTesting(false)
                         }
                     }
-                    .padding(.horizontal, 14).padding(.bottom, 12)
+                    .padding(.horizontal, 14)
+                    .ignoresSafeArea(edges: .bottom)
             }
             .background(c.bg)
             .onAppear {

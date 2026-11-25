@@ -551,11 +551,11 @@ struct BriefScreen: View {
                     }
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 12)
+            .padding(.horizontal, 14).padding(.top, 12)
         }
         .background(c.bg)
         .tint(c.blue)
-        .overlay(alignment: .bottom) { toastView }
+        .overlay(alignment: .bottom) { toastView.aboveTabBar() }
         .onChange(of: focus) { now in
             if let prev = lastFocus, prev != now, let norm = norms[prev] { model.commit(prev, norm) }
             lastFocus = now
@@ -612,6 +612,7 @@ struct BriefScreen: View {
                 }
                 .padding(8)
             }
+            .clearOfTabBar()
         }
         .background(c.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
@@ -677,6 +678,7 @@ struct BriefScreen: View {
         }
         .scrollContentBackground(.hidden)
         .scrollDismissesKeyboard(.interactively)
+        .clearOfTabBar()
         .id(s.key)
     }
 

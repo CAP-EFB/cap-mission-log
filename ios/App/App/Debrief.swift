@@ -185,6 +185,7 @@ struct CloseScreen: View {
                 .listRowBackground(c.card)
             }
             .scrollContentBackground(.hidden)
+            .clearOfTabBar()
             .background(c.bg)
             .tint(c.blue)
         }

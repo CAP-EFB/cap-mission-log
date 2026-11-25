@@ -468,6 +468,7 @@ struct FlyScreen: View {
                 bottomBar(log)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                     .padding(14)
+                    .aboveTabBar()
             }
             .sheet(isPresented: $showLog) {
                 FlightLogSheet(dark: dark, edit: { id in showLog = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editing = EntryEdit(id: id, entryId: id) } },

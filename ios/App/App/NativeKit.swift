@@ -899,6 +899,7 @@ struct MissionsScreen: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            .clearOfTabBar()
             // rows fade out as they scroll up under the card, rather than stop at a hard line
             .mask(
                 VStack(spacing: 0) {
@@ -909,7 +910,7 @@ struct MissionsScreen: View {
         }
         .background(c.bg)
         .tint(c.blue)
-        .overlay(alignment: .bottomTrailing) { addButton.padding(24) }
+        .overlay(alignment: .bottomTrailing) { addButton.padding(24).aboveTabBar() }
         .overlay(alignment: .bottom) {
             if let text = model.toast {
                 Label(text, systemImage: "checkmark.circle.fill")
