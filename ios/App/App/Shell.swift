@@ -155,6 +155,8 @@ struct RootView: View {
                 .onChange(of: app.activeId) { _ in loadDebrief() }
         case .close:
             CloseScreen(dark: isDark)
+        case .notes:
+            NotesScreen(dark: isDark)
         default:
             Pending(title: tab.title, c: c)
         }
@@ -199,6 +201,7 @@ struct RootView: View {
     // MARK: wiring the reused screens to the data
 
     private func wire() {
+        if (app.setting("gpsLive") as? Bool) ?? true { LocationService.shared.start() }
         #if DEBUG
         // "-tab debrief" opens a tab at launch (for checking screens on the simulator)
         if let start = UserDefaults.standard.string(forKey: "tab"), let t = AppTab(rawValue: start) { tab = t }

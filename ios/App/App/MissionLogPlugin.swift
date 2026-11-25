@@ -306,7 +306,8 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
     /// Starts turning speech into text: "dictation" events carry the text so
     /// far (partial while speaking, final at the end). On the iPad where it can.
     @objc func dictateStart(_ call: CAPPluginCall) {
-        Dictation.shared.plugin = self
+        Dictation.shared.onText = { [weak self] text, final in self?.dictation(text: text, final: final) }
+        Dictation.shared.onError = { [weak self] message in self?.dictationError(message) }
         Dictation.shared.start { error in
             if let error = error { call.reject(error) } else { call.resolve() }
         }
@@ -329,13 +330,13 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
     /// text off the pages and returns it.
     @objc func scanText(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            guard VNDocumentCameraViewController.isSupported else { call.reject("This iPad cannot scan documents"); return }
             guard let presenter = self.bridge?.viewController else { call.reject("no view"); return }
-            let scanner = VNDocumentCameraViewController()
-            let delegate = DocumentScan(call: call)
-            scanner.delegate = delegate
-            DocumentScan.current = delegate
-            presenter.present(scanner, animated: true)
+            DocumentScan.present(from: presenter) { result in
+                switch result {
+                case let .success(r): call.resolve(["text": r.text, "pages": r.pages])
+                case let .failure(e): call.reject(e.localizedDescription)
+                }
+            }
         }
     }
 
@@ -847,7 +848,9 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
 /// supports it, partial results as the crew speaks.
 final class Dictation {
     static let shared = Dictation()
-    weak var plugin: MissionLogPlugin?
+    /// The words so far (and whether they are final), or what went wrong.
+    var onText: ((String, Bool) -> Void)?
+    var onError: ((String) -> Void)?
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -893,13 +896,13 @@ final class Dictation {
         try engine.start()
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
             if let result = result {
-                self?.plugin?.dictation(text: result.bestTranscription.formattedString, final: result.isFinal)
+                self?.onText?(result.bestTranscription.formattedString, result.isFinal)
             }
             if let error = error as NSError? {
                 // 1110: no speech heard; 203/301: cancelled by Stop. Anything else is worth saying.
                 let quiet = [1110, 203, 301, 216].contains(error.code)
-                if !quiet { self?.plugin?.dictationError(error.localizedDescription + " (" + error.domain + " " + String(error.code) + ")") }
-                else { self?.plugin?.dictation(text: result?.bestTranscription.formattedString ?? "", final: true) }
+                if !quiet { self?.onError?(error.localizedDescription + " (" + error.domain + " " + String(error.code) + ")") }
+                else { self?.onText?(result?.bestTranscription.formattedString ?? "", true) }
             }
             if error != nil || (result?.isFinal ?? false) {
                 DispatchQueue.main.async { self?.stop() }
@@ -923,8 +926,22 @@ final class Dictation {
 /// The document camera's pages, read with Vision's accurate text recognition.
 final class DocumentScan: NSObject, VNDocumentCameraViewControllerDelegate {
     static var current: DocumentScan?
-    let call: CAPPluginCall
-    init(call: CAPPluginCall) { self.call = call }
+    /// The text read (pages separated by a blank line) and the page count;
+    /// ("", 0) when cancelled; an error message when it failed.
+    let done: (Result<(text: String, pages: Int), Error>) -> Void
+    init(done: @escaping (Result<(text: String, pages: Int), Error>) -> Void) { self.done = done }
+
+    static func present(from presenter: UIViewController, done: @escaping (Result<(text: String, pages: Int), Error>) -> Void) {
+        guard VNDocumentCameraViewController.isSupported else {
+            done(.failure(NSError(domain: "Scan", code: 1, userInfo: [NSLocalizedDescriptionKey: "This iPad cannot scan documents"])))
+            return
+        }
+        let scanner = VNDocumentCameraViewController()
+        let delegate = DocumentScan(done: done)
+        scanner.delegate = delegate
+        current = delegate
+        presenter.present(scanner, animated: true)
+    }
 
     func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFinishWith scan: VNDocumentCameraScan) {
         controller.dismiss(animated: true)
@@ -940,20 +957,21 @@ final class DocumentScan: NSObject, VNDocumentCameraViewControllerDelegate {
                 let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
                 pages.append(lines.joined(separator: "\n"))
             }
-            self.call.resolve(["text": pages.joined(separator: "\n\n"), "pages": images.count])
+            let text = pages.joined(separator: "\n\n")
+            DispatchQueue.main.async { self.done(.success((text, images.count))) }
             DocumentScan.current = nil
         }
     }
 
     func documentCameraViewControllerDidCancel(_ controller: VNDocumentCameraViewController) {
         controller.dismiss(animated: true)
-        call.resolve(["text": "", "pages": 0])
+        done(.success(("", 0)))
         DocumentScan.current = nil
     }
 
     func documentCameraViewController(_ controller: VNDocumentCameraViewController, didFailWithError error: Error) {
         controller.dismiss(animated: true)
-        call.reject(error.localizedDescription)
+        done(.failure(error))
         DocumentScan.current = nil
     }
 }

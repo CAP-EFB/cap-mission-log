@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D4C0A010000000000000012 /* Notes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A010000000000000011 /* Notes.swift */; };
+		4D4C0A010000000000000010 /* Location.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000000F /* Location.swift */; };
 		4D4C0A01000000000000000E /* Debrief.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000000D /* Debrief.swift */; };
 		4D4C0A01000000000000000C /* Shell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000000B /* Shell.swift */; };
 		4D4C0A01000000000000000A /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A010000000000000009 /* AppState.swift */; };
@@ -53,6 +55,8 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		4D4C0A010000000000000011 /* Notes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notes.swift; sourceTree = "<group>"; };
+		4D4C0A01000000000000000F /* Location.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Location.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000000D /* Debrief.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Debrief.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000000B /* Shell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Shell.swift; sourceTree = "<group>"; };
 		4D4C0A010000000000000009 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
@@ -136,6 +140,8 @@
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				4D4C0A010000000000000001 /* MissionLogPlugin.swift */,
+				4D4C0A010000000000000011 /* Notes.swift */,
+				4D4C0A01000000000000000F /* Location.swift */,
 				4D4C0A01000000000000000D /* Debrief.swift */,
 				4D4C0A01000000000000000B /* Shell.swift */,
 				4D4C0A010000000000000009 /* AppState.swift */,
@@ -282,6 +288,8 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				4D4C0A010000000000000002 /* MissionLogPlugin.swift in Sources */,
+				4D4C0A010000000000000012 /* Notes.swift in Sources */,
+				4D4C0A010000000000000010 /* Location.swift in Sources */,
 				4D4C0A01000000000000000E /* Debrief.swift in Sources */,
 				4D4C0A01000000000000000C /* Shell.swift in Sources */,
 				4D4C0A01000000000000000A /* AppState.swift in Sources */,
