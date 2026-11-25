@@ -11,6 +11,40 @@ import PencilKit
 
 enum Sketches {
     static let backgrounds: [(String, String)] = [("grid", "Grid"), ("plain", "Plain"), ("sectional", "Sectional"), ("topo", "Topo"), ("terrain", "Terrain")]
+    /// What can be shown on a map page, over its chart: each page keeps its own choice
+    /// (page.layers), with today's behaviour the default: all but the flight track.
+    static let layers: [(key: String, label: String, icon: String, aviation: Bool)] = [
+        ("capGrid", "CAP grid", "grid", false),
+        ("airspace", "Airspace", "circle.dashed", true),
+        ("waypoints", "Airports & navaids", "mappin.and.ellipse", true),
+        ("plan", "Search area & plan", "skew", false),
+        ("track", "Flight track", "point.bottomleft.forward.to.point.topright.scurvepath", false)]
+    static func layerOn(_ page: JSON, _ key: String) -> Bool {
+        ((page["layers"] as? JSON)?[key] as? Bool) ?? (key != "track")
+    }
+
+    /// The CAP grid, the search area and flight plan, and the flight track on a map page, as chosen.
+    static func applyLayers(_ page: JSON, log: Sortie, to map: MKMapView) {
+        map.overlays.filter { $0 is CapGridOverlay || ["area", "route", "track"].contains(($0 as? MKShape)?.title ?? "") }
+            .forEach { map.removeOverlay($0) }
+        if layerOn(page, "capGrid") { map.addOverlay(CapGridOverlay(), level: .aboveLabels) }
+        if layerOn(page, "plan") {
+            let box = FlyMap.corners(log)
+            if box.count == 4 { let a = MKPolygon(coordinates: box, count: 4); a.title = "area"; map.addOverlay(a, level: .aboveLabels) }
+            if let fpl = log.json["fpl"] as? JSON, let points = fpl["points"] as? [[Any]] {
+                let route = points.compactMap { p -> CLLocationCoordinate2D? in
+                    guard p.count >= 2, let a = Util.num(p[0]), let b = Util.num(p[1]) else { return nil }
+                    return .init(latitude: a, longitude: b)
+                }
+                if route.count > 1 { let l = MKPolyline(coordinates: route, count: route.count); l.title = "route"; map.addOverlay(l, level: .aboveLabels) }
+            }
+        }
+        if layerOn(page, "track") {
+            let track = log.track.filter { $0.count >= 3 }.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[2]) }
+            if track.count > 1 { let l = MKPolyline(coordinates: track, count: track.count); l.title = "track"; map.addOverlay(l, level: .aboveLabels) }
+        }
+    }
+
     /// A small picture of each background, for choosing one.
     static func thumbnail(_ key: String) -> String {
         ["grid": "BgGrid", "plain": "BgPlain", "sectional": "BgSectional", "topo": "BgTopo", "terrain": "BgTerrain"][key] ?? "BgGrid"
@@ -84,6 +118,7 @@ enum Sketches {
 final class SketchModel: ObservableObject {
     @Published var index: [String: Int] = [:]
     weak var map: MKMapView? { didSet { aviation = map.map { AviationLayer(map: $0) } } }
+    var aviationLayer: AviationLayer? { aviation }
     var region: JSON?
     var aviationOn = false
     private var aviation: AviationLayer?
@@ -136,7 +171,14 @@ struct SketchScreen: View {
             // the controls are UIKit buttons inside the canvas's own view: SwiftUI buttons laid
             // over the PencilKit canvas receive the touch on the iPad but never fire
             SketchHost(log: log, page: p.page, model: model, controls: SketchControls(
-                background: Util.str(p.page["bg"]), index: p.index, count: p.count,
+                background: Util.str(p.page["bg"]),
+                layers: Dictionary(uniqueKeysWithValues: Sketches.layers.map { ($0.key, Sketches.layerOn(p.page, $0.key)) }),
+                setLayer: { key, on in
+                    var l = (p.page["layers"] as? JSON) ?? [:]
+                    l[key] = on
+                    app.setLog(log.id, "sketches.\(p.index).layers", l)
+                },
+                index: p.index, count: p.count,
                 setBackground: { setBackground($0, log: log, page: p) },
                 undo: { SketchPad.shared.undo() }, redo: { SketchPad.shared.redo() }, clear: { clearPage(log, p) },
                 previous: { go(log, p.index - 1) }, next: { go(log, p.index + 1) },
@@ -274,11 +316,7 @@ struct SketchHost: UIViewRepresentable {
                 map.pointOfInterestFilter = .excludingAll
                 if let layer = ChartLayer(rawValue: bg) { map.addOverlay(ChartOverlay(layer), level: .aboveLabels) }
                 else { map.addOverlay(PlainOverlay(grid: bg == "grid"), level: .aboveLabels) }
-                map.addOverlay(CapGridOverlay(), level: .aboveLabels)
                 map.delegate = SketchMapDelegate.shared
-                for corner in [FlyMap.corners(log)] where corner.count == 4 {
-                    map.addOverlay(MKPolygon(coordinates: corner, count: 4), level: .aboveLabels)
-                }
                 // lines drawn on this page in the browser stay under the ink
                 for stroke in page["strokes"] as? [JSON] ?? [] {
                     let pts = ((stroke["p"] as? [[Any]]) ?? []).compactMap { q -> CLLocationCoordinate2D? in
@@ -290,7 +328,12 @@ struct SketchHost: UIViewRepresentable {
                 box.insertSubview(map, at: 0)
             }
             if model.map !== map { model.map = map }
-            model.aviationOn = bg == "topo" || bg == "terrain"
+            Sketches.applyLayers(page, log: log, to: map)
+            let airspace = Sketches.layerOn(page, "airspace"), waypoints = Sketches.layerOn(page, "waypoints")
+            model.aviationLayer?.showAirspace = airspace
+            model.aviationLayer?.showPoints = waypoints
+            model.aviationOn = (bg == "topo" || bg == "terrain") && (airspace || waypoints)
+            if model.aviationOn { model.aviationLayer?.update() } else { model.aviationLayer?.clear() }
             let minScale = max(pow(2, Double(7 - zb)), Double(box.bounds.width) / w, Double(box.bounds.height) / h)
             let zoom = max(start.2, Double(zb) + log2(minScale))
             let s = pow(2, zoom - Double(zb))
@@ -386,7 +429,13 @@ final class SketchMapDelegate: NSObject, MKMapViewDelegate {
             let r = MKPolygonRenderer(polygon: p); r.strokeColor = .systemPink; r.lineWidth = 2.5; return r
         }
         if let l = overlay as? MKPolyline {
-            let r = MKPolylineRenderer(polyline: l); r.strokeColor = UIColor(red: 0.85, green: 0.11, blue: 0.38, alpha: 1); r.lineWidth = 3; return r
+            let r = MKPolylineRenderer(polyline: l)
+            switch l.title {
+            case "route": r.strokeColor = .systemPurple; r.lineWidth = 2.5; r.lineDashPattern = [6, 5]
+            case "track": r.strokeColor = UIColor(red: 0.07, green: 0.44, blue: 0.75, alpha: 0.9); r.lineWidth = 3.5
+            default: r.strokeColor = UIColor(red: 0.85, green: 0.11, blue: 0.38, alpha: 1); r.lineWidth = 3   // drawn in the browser
+            }
+            return r
         }
         return MKOverlayRenderer(overlay: overlay)
     }
@@ -397,6 +446,8 @@ final class SketchMapDelegate: NSObject, MKMapViewDelegate {
 /// What the sketch controls show and do.
 struct SketchControls {
     let background: String
+    let layers: [String: Bool]
+    let setLayer: (String, Bool) -> Void
     let index: Int
     let count: Int
     let setBackground: (String) -> Void
@@ -503,13 +554,15 @@ final class SketchControlBar: UIView {
     /// the button and hides it while open.)
     private func chooseBackground() {
         guard let c = controls, let top = Present.top else { return }
-        let list = BackgroundList(current: c.background) { [weak self, weak top] key in
+        let list = BackgroundList(current: c.background, layers: c.layers, choose: { [weak self, weak top] key in
             top?.dismiss(animated: true)
             if key != c.background { self?.controls?.setBackground(key) }
-        }
+        }, setLayer: { [weak self] key, on in self?.controls?.setLayer(key, on) })
         let host = UIHostingController(rootView: list)
         host.modalPresentationStyle = .popover
-        host.preferredContentSize = CGSize(width: 324, height: 236)
+        let isMap = ChartLayer(rawValue: c.background) != nil
+        let rows = Sketches.layers.filter { !$0.aviation || c.background == "topo" || c.background == "terrain" }.count
+        host.preferredContentSize = CGSize(width: 340, height: 236 + (isMap ? CGFloat(rows) * 46 + 44 : 0))
         host.popoverPresentationController?.sourceView = background
         host.popoverPresentationController?.sourceRect = background.bounds
         host.popoverPresentationController?.permittedArrowDirections = [.up]
@@ -532,32 +585,57 @@ final class SketchControlBar: UIView {
     }
 }
 
-/// The sketch backgrounds as picture tiles with their names, the current one outlined.
+/// The sketch backgrounds as picture tiles with their names, the current one outlined,
+/// and on a map page what to show over the chart.
 private struct BackgroundList: View {
     let current: String
+    @State var layers: [String: Bool]
     let choose: (String) -> Void
+    let setLayer: (String, Bool) -> Void
+
+    init(current: String, layers: [String: Bool], choose: @escaping (String) -> Void, setLayer: @escaping (String, Bool) -> Void) {
+        self.current = current
+        _layers = State(initialValue: layers)
+        self.choose = choose
+        self.setLayer = setLayer
+    }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(84), spacing: 14), count: 3), spacing: 12) {
-            ForEach(Sketches.backgrounds, id: \.0) { key, label in
-                let on = key == current
-                Button { choose(key) } label: {
-                    VStack(spacing: 6) {
-                        Image(Sketches.thumbnail(key)).resizable().scaledToFill()
-                            .frame(width: 76, height: 76)
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                .strokeBorder(on ? Theme.blue : Color.primary.opacity(0.15), lineWidth: on ? 3 : 1))
-                            .padding(on ? 0 : 0)
-                        Text(label).font(.caption.weight(on ? .bold : .medium))
-                            .foregroundStyle(on ? Theme.blue : .primary)
+        VStack(alignment: .leading, spacing: 0) {
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(84), spacing: 14), count: 3), spacing: 12) {
+                ForEach(Sketches.backgrounds, id: \.0) { key, label in
+                    let on = key == current
+                    Button { choose(key) } label: {
+                        VStack(spacing: 6) {
+                            Image(Sketches.thumbnail(key)).resizable().scaledToFill()
+                                .frame(width: 76, height: 76)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(on ? Theme.blue : Color.primary.opacity(0.15), lineWidth: on ? 3 : 1))
+                            Text(label).font(.caption.weight(on ? .bold : .medium))
+                                .foregroundStyle(on ? Theme.blue : .primary)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(label + (on ? ", selected" : ""))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(label + (on ? ", selected" : ""))
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity)
+            if ChartLayer(rawValue: current) != nil {
+                Divider()
+                Text("Show on the map").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+                // the sectional prints its own airspace and waypoints
+                ForEach(Sketches.layers.filter { !$0.aviation || current == "topo" || current == "terrain" }, id: \.key) { l in
+                    Toggle(isOn: Binding(get: { layers[l.key] ?? true }, set: { layers[l.key] = $0; setLayer(l.key, $0) })) {
+                        Label(l.label, systemImage: l.icon).font(.subheadline)
+                    }
+                    .tint(Theme.blue)
+                    .padding(.horizontal, 16).frame(height: 46)
+                }
             }
         }
-        .padding(16)
     }
 }

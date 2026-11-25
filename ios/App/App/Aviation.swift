@@ -117,6 +117,9 @@ final class AviationLayer {
     private var drawn = ""
     private var shapes: [MKOverlay] = []
     private var points: [MKAnnotation] = []
+    /// What is drawn: the airspace shapes, and the airports, navaids and fixes.
+    var showAirspace = true { didSet { if showAirspace != oldValue { drawn = "" } } }
+    var showPoints = true { didSet { if showPoints != oldValue { drawn = "" } } }
 
     init(map: MKMapView) { self.map = map }
 
@@ -169,7 +172,7 @@ final class AviationLayer {
             }
         }
         let blue = UIColor(red: 0.12, green: 0.37, blue: 0.75, alpha: 1), magenta = UIColor(red: 0.66, green: 0.16, blue: 0.49, alpha: 1)
-        for set in sets {
+        for set in sets where showAirspace {
             for f in features(set["sua"]) {
                 let p = props(f); guard once(f, p) else { continue }
                 let moa = Util.str(p["TYPE_CODE"]) == "MOA"
@@ -185,6 +188,8 @@ final class AviationLayer {
                 default: break
                 }
             }
+        }
+        for set in sets where showPoints {
             // airports and navaids from zoom 8 (named from 9), waypoints from 10
             for f in features(set["airports"]) {
                 let p = props(f); guard once(f, p), let c = f.geometry.first?.coordinate else { continue }
