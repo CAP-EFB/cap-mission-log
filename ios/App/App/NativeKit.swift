@@ -307,6 +307,24 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         if let v = viewport() { onViewport?(v) }
     }
 
+    /// Strokes from the crew on the page on screen: added to the canvas, with this iPad's strokes
+    /// not yet sent kept, and those the crew erased taken out. Never while a stroke is being drawn.
+    func mergeRemote(pageId: String, incoming: PKDrawing, erased: Set<String>) {
+        guard pageId == self.pageId, let view = canvas else { return }
+        if [.began, .changed].contains(view.drawingGestureRecognizer.state) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.mergeRemote(pageId: pageId, incoming: incoming, erased: erased) }
+            return
+        }
+        let theirs = Set(incoming.strokes.map(Sketches.strokeId))
+        let mine = view.drawing.strokes.filter { s in let id = Sketches.strokeId(s); return !theirs.contains(id) && !erased.contains(id) }
+        let merged = PKDrawing(strokes: incoming.strokes + mine)
+        guard merged.strokes.count != view.drawing.strokes.count || Set(merged.strokes.map(Sketches.strokeId)) != Set(view.drawing.strokes.map(Sketches.strokeId)) else { return }
+        loading = true
+        view.drawing = merged
+        loading = false
+        schedule(after: 0.3)   // this iPad's pictures of the page follow (and any strokes of its own go out)
+    }
+
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !loading else { return }
         schedule(after: 0.6)

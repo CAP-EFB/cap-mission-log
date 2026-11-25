@@ -2,6 +2,7 @@ import UIKit
 import SwiftUI
 import MapKit
 import PencilKit
+import CryptoKit
 
 /* The sketch pad: pages of graph paper, plain paper or a chart, drawn on
    with PencilKit (Apple Pencil or a finger, with Apple's tool palette).
@@ -44,6 +45,42 @@ enum Sketches {
             let track = log.track.filter { $0.count >= 3 }.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[2]) }
             if track.count > 1 { let l = MKPolyline(coordinates: track, count: track.count); l.title = "track"; map.addOverlay(l, level: .aboveLabels) }
         }
+    }
+
+    // MARK: strokes, for crew sync
+
+    /// One PencilKit stroke as a record: its data, and its id.
+    static func strokeRecord(_ s: PKStroke) -> JSON {
+        ["id": strokeId(s), "d": PKDrawing(strokes: [s]).dataRepresentation().base64EncodedString()]
+    }
+
+    /// The same stroke has the same id on every iPad; a moved or changed stroke is a new one.
+    /// Taken from what the stroke is (its points, pen, colour, place and when it was drawn), not
+    /// from its encoded bytes, which differ from one encoding to the next.
+    static func strokeId(_ s: PKStroke) -> String {
+        var c: (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        s.ink.color.getRed(&c.0, green: &c.1, blue: &c.2, alpha: &c.3)
+        let r = { (v: CGFloat) in String(format: "%.2f", v) }
+        var text = "\(s.ink.inkType.rawValue)|\(r(c.0)),\(r(c.1)),\(r(c.2)),\(r(c.3))|"
+        text += [s.transform.a, s.transform.b, s.transform.c, s.transform.d, s.transform.tx, s.transform.ty].map(r).joined(separator: ",")
+        text += "|" + String(format: "%.3f", s.path.creationDate.timeIntervalSinceReferenceDate)
+        for p in s.path {
+            text += ";" + r(p.location.x) + "," + r(p.location.y) + "," + String(format: "%.3f", p.timeOffset) + "," + r(p.size.width)
+        }
+        return SHA256.hash(data: Data(text.utf8)).prefix(9).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func strokeRecords(base64: String) -> [JSON] {
+        guard let data = Data(base64Encoded: base64), let d = try? PKDrawing(data: data) else { return [] }
+        return d.strokes.map(strokeRecord)
+    }
+
+    /// The drawing the records make, in their order.
+    static func drawing(from records: [JSON]) -> PKDrawing {
+        PKDrawing(strokes: records.flatMap { r -> [PKStroke] in
+            guard let data = Data(base64Encoded: Util.str(r["d"])), let d = try? PKDrawing(data: data) else { return [] }
+            return d.strokes
+        })
     }
 
     /// A small picture of each background, for choosing one.
@@ -344,6 +381,7 @@ struct SketchHost: UIViewRepresentable {
             SketchPad.shared.onChanged = { id, drawing, ink, viewport in
                 guard let i = pageIndex(), id == pageId else { return }
                 app.setLog(logId, "sketches.\(i).pk", drawing)
+                app.setLog(logId, "sketches.\(i).pkStrokes", Sketches.strokeRecords(base64: drawing))   // what crew sync merges
                 if let v = viewport {
                     model.follow(v)
                     if let at = model.center(v) { app.setLog(logId, "sketches.\(i).map", at) }
@@ -372,6 +410,7 @@ struct SketchHost: UIViewRepresentable {
             SketchPad.shared.onChanged = { id, drawing, ink, _ in
                 guard let i = pageIndex(), id == pageId else { return }
                 app.setLog(logId, "sketches.\(i).pk", drawing)
+                app.setLog(logId, "sketches.\(i).pkStrokes", Sketches.strokeRecords(base64: drawing))   // what crew sync merges
                 let base = Photos.image(Util.str(page["inkBase"]))
                 let mine = Photos.image(ink)
                 let inkImage = base == nil && mine == nil ? nil : UIGraphicsImageRenderer(size: size).image { _ in

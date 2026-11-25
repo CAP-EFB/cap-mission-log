@@ -146,12 +146,24 @@ final class AppState: ObservableObject {
     // MARK: crew sync
 
     /// The shared sortie as merged from the crew (missions are matched here, so its mission stays this iPad's).
-    func applyShared(sortieId: String, json: JSON) {
+    func applyShared(sortieId: String, json: JSON, strokePages: Set<String> = []) {
         updateLog(sortieId) { log in
             let mission = log["missionId"], track = log["track"]
+            let before = Dictionary(((log["sketches"] as? [JSON]) ?? []).map { (Util.str($0["id"]), $0) }, uniquingKeysWith: { a, _ in a })
             log = json
             log["missionId"] = mission
             log["track"] = track
+            // what each iPad renders from a page's strokes stays its own; a page whose strokes changed is redrawn
+            log["sketches"] = ((json["sketches"] as? [JSON]) ?? []).map { p -> JSON in
+                var q = p
+                let id = Util.str(p["id"])
+                for k in SyncCore.sketchLocal { q[k] = before[id]?[k] ?? "" }
+                if strokePages.contains(id) {
+                    let d = Sketches.drawing(from: (p["pkStrokes"] as? [JSON]) ?? [])
+                    q["pk"] = d.strokes.isEmpty ? "" : d.dataRepresentation().base64EncodedString()
+                }
+                return q
+            }
         }
     }
 

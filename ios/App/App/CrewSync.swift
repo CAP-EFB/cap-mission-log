@@ -37,6 +37,9 @@ enum SyncCore {
     /// Kept per iPad, never sent: when it last changed here, the mission it is filed under here
     /// (missions are matched on joining), and the track this iPad's own GPS recorded.
     static let local: Set<String> = ["updatedAt", "missionId", "track"]
+    /// What a sketch page renders on each iPad from its strokes: the whole drawing, its ink
+    /// picture and the PDF picture. Only the strokes (pkStrokes) travel.
+    static let sketchLocal: Set<String> = ["pk", "ink", "image"]
     static let deleted = "†deleted"
     /// A field taken out (as against one set to null).
     static let removed = "†removed"
@@ -49,12 +52,12 @@ enum SyncCore {
             if let d = value as? JSON {
                 if d.isEmpty, !path.isEmpty { out[path] = d; return }
                 for (k, v) in d where !(path.isEmpty && local.contains(k)) { walk(v, path.isEmpty ? k : path + "." + k) }
-            } else if let list = value as? [Any], recordLists.contains(path) {
+            } else if let list = value as? [Any], recordLists.contains(path) || path.hasSuffix(".pkStrokes") {
                 for (i, item) in list.enumerated() {
                     guard let r = item as? JSON, let id = r["id"] as? String, !id.isEmpty else { continue }
                     let key = path + "#" + id
                     out[key] = Double(i)
-                    for (k, v) in r { walk(v, key + "." + k) }
+                    for (k, v) in r where !(path == "sketches" && sketchLocal.contains(k)) { walk(v, key + "." + k) }
                 }
             } else {
                 out[path] = value
@@ -127,11 +130,22 @@ enum SyncCore {
     static func diff(_ old: [String: Any], _ new: [String: Any]) -> [String: Any] {
         var out: [String: Any] = [:]
         for (k, v) in new where !same(old[k], v) { out[k] = v }
+        // a record that is gone or deleted takes everything under it along
+        func underGone(_ segs: [String]) -> Bool {
+            var prefix: [String] = []
+            for s in segs {
+                prefix.append(s)
+                if s.contains("#") {
+                    let p = prefix.joined(separator: ".")
+                    if new[p] == nil || (new[p] as? String) == deleted { return true }
+                }
+            }
+            return false
+        }
         for k in old.keys where new[k] == nil {
             let segs = segments(k)
-            if segs.count == 1 && k.contains("#") { out[k] = deleted; continue }   // a record taken out
-            if let first = segs.first, first.contains("#"), new[first] == nil || (new[first] as? String) == deleted { continue }   // went with it
-            out[k] = removed
+            if underGone(Array(segs.dropLast())) { continue }
+            out[k] = segs.last!.contains("#") ? deleted : removed   // a record taken out, or a field
         }
         return out
     }
@@ -218,6 +232,8 @@ final class CrewSync: NSObject, ObservableObject {
     /// Shares a sortie: crew nearby see it and can ask to join.
     func share(_ sortie: Sortie) {
         stop()
+        Self.backfillStrokes(sortie.id)
+        let sortie = AppState.shared.logs.first { $0.id == sortie.id } ?? sortie
         sortieId = sortie.id
         role = .hosting
         flat = SyncCore.flatten(sortie.json)
@@ -232,6 +248,19 @@ final class CrewSync: NSObject, ObservableObject {
         a.startAdvertisingPeer()
         advertiser = a
         Toaster.shared.show("Sharing \(label) with crew nearby")
+    }
+
+    /// A page drawn before strokes were kept as records gets its stroke list from its drawing.
+    static func backfillStrokes(_ id: String) {
+        guard let log = AppState.shared.logs.first(where: { $0.id == id }) else { return }
+        let pages = log.list("sketches")
+        guard pages.contains(where: { $0["pkStrokes"] == nil && !Util.str($0["pk"]).isEmpty }) else { return }
+        AppState.shared.setLog(id, "sketches", pages.map { p -> JSON in
+            guard p["pkStrokes"] == nil, !Util.str(p["pk"]).isEmpty else { return p }
+            var q = p
+            q["pkStrokes"] = Sketches.strokeRecords(base64: Util.str(p["pk"]))
+            return q
+        })
     }
 
     /// Looks for sorties shared nearby (while the crew panel is open, or to find the host again).
@@ -341,9 +370,21 @@ final class CrewSync: NSObject, ObservableObject {
             items.forEach { observe($0.2) }
             guard SyncCore.merge(&flat, &clock, items) else { return }
             saveClock()
+            // the sketch pages whose strokes changed: their drawings are rebuilt, and the one on screen takes the strokes live
+            let pages = Set(items.compactMap { item -> String? in
+                let segs = SyncCore.segments(item.0)
+                guard segs.count >= 2, segs[0].hasPrefix("sketches#"), segs[1].hasPrefix("pkStrokes") else { return nil }
+                return String(segs[0].dropFirst("sketches#".count))
+            })
             applyingRemote = true
-            AppState.shared.applyShared(sortieId: sortieId, json: SyncCore.unflatten(flat))
+            AppState.shared.applyShared(sortieId: sortieId, json: SyncCore.unflatten(flat), strokePages: pages)
             applyingRemote = false
+            for page in pages {
+                let erased = Set(flat.filter { $0.key.hasPrefix("sketches#\(page).pkStrokes#") && ($0.value as? String) == SyncCore.deleted }
+                    .map { String($0.key.split(separator: "#").last ?? "") })
+                let records = (AppState.shared.logs.first { $0.id == sortieId }?.list("sketches").first { Util.str($0["id"]) == page }?["pkStrokes"] as? [JSON]) ?? []
+                SketchPad.shared.mergeRemote(pageId: page, incoming: Sketches.drawing(from: records), erased: erased)
+            }
             if role == .hosting, let s = session {   // pass it on to the rest of the crew
                 let others = s.connectedPeers.filter { $0 != peer }
                 if !others.isEmpty { send(m, to: others) }
