@@ -78,6 +78,8 @@ struct RootView: View {
         let mission = app.activeMission
         let log = app.activeSortie
         return HStack(spacing: 12) {
+            headerButton("line.3.horizontal", "Menu") { Actions.menu() }
+                .padding(.leading, -10)   // its icon lines up with the bar's edge
             Button { tab = .missions } label: {
                 Image("Logo").resizable().scaledToFit().frame(height: 34)
             }
@@ -123,10 +125,7 @@ struct RootView: View {
                     Text(app.saveStatus).font(.caption2).foregroundStyle(.white.opacity(0.6))
                 }
             }
-            HStack(spacing: 4) {
-                headerButton("square.and.arrow.up", "Share the mission log PDF") { Actions.print() }
-                headerButton("line.3.horizontal", "Menu") { Actions.menu() }
-            }
+            headerButton("square.and.arrow.up", "Share the mission log PDF") { Actions.print() }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
