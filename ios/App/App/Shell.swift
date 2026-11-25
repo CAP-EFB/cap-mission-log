@@ -167,15 +167,19 @@ struct RootView: View {
         let st = gps.status
         let level: Color = st.level == "ok" ? .green : st.level == "warn" ? .orange : st.level == "bad" ? .red : .gray
         return HStack(spacing: 8) {
+            // north over west; beside them the CAP grid over the fix quality
             if let f = gps.fresh {
-                VStack(alignment: .trailing, spacing: 0) {
-                    Text(Coord.format(f.lat, isLat: true) + "  " + Coord.format(f.lon, isLat: false))
-                        .font(.caption.monospacedDigit().weight(.semibold)).lineLimit(1).fixedSize()
-                    let grid = CapGrid.name(f.lat, f.lon)
-                    if !grid.isEmpty { Text(grid).font(.caption2).opacity(0.75).lineLimit(1).fixedSize() }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(Coord.format(f.lat, isLat: true)).font(.caption.monospacedDigit().weight(.semibold)).lineLimit(1).fixedSize()
+                    Text(Coord.format(f.lon, isLat: false)).font(.caption.monospacedDigit().weight(.semibold)).lineLimit(1).fixedSize()
                 }
             }
-            HStack(spacing: 4) { Circle().fill(level).frame(width: 7, height: 7); Text(st.text).font(.caption.weight(.semibold)).lineLimit(1).fixedSize() }
+            VStack(alignment: .leading, spacing: 0) {
+                if let f = gps.fresh, !CapGrid.name(f.lat, f.lon).isEmpty {
+                    Text(CapGrid.name(f.lat, f.lon)).font(.caption2).opacity(0.75).lineLimit(1).fixedSize()
+                }
+                HStack(spacing: 4) { Circle().fill(level).frame(width: 7, height: 7); Text(st.text).font(.caption.weight(.semibold)).lineLimit(1).fixedSize() }
+            }
             if TrackRecorder.shared.activeSortieId == log.id {
                 Text("REC").font(.caption2.weight(.heavy)).lineLimit(1).fixedSize().padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.red))
             }
