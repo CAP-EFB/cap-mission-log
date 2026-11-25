@@ -129,31 +129,46 @@ struct SketchScreen: View {
     var body: some View {
         if let log = app.activeSortie {
             let p = model.page(log)
-            VStack(spacing: 0) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        Picker("Background", selection: Binding(get: { Util.str(p.page["bg"]) }, set: { setBackground($0, log: log, page: p) })) {
-                            ForEach(Sketches.backgrounds, id: \.0) { Text($0.1).tag($0.0) }
+            SketchHost(log: log, page: p.page, model: model)
+                .id(Util.str(p.page["id"]) + Util.str(p.page["bg"]))
+                .ignoresSafeArea(edges: .bottom)
+                // the controls float over the page, clear of the ink
+                .overlay(alignment: .top) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Menu {
+                            Picker("Background", selection: Binding(get: { Util.str(p.page["bg"]) }, set: { setBackground($0, log: log, page: p) })) {
+                                ForEach(Sketches.backgrounds, id: \.0) { Text($0.1).tag($0.0) }
+                            }
+                        } label: {
+                            Label(Sketches.backgrounds.first { $0.0 == Util.str(p.page["bg"]) }?.1 ?? "Background", systemImage: "square.3.layers.3d")
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14).frame(height: 44)
+                                .glass(in: Capsule(), interactive: true)
                         }
-                        .pickerStyle(.segmented)
-                        .fixedSize()
-                        Spacer(minLength: 12)
-                        tool("arrow.uturn.backward") { SketchPad.shared.undo() }
-                        tool("arrow.uturn.forward") { SketchPad.shared.redo() }
-                        tool("trash") { clearPage(log, p) }
-                        Divider().frame(height: 26)
-                        tool("chevron.left") { go(log, p.index - 1) }.disabled(p.index == 0)
-                        Text("\(p.index + 1) / \(p.count)").font(.subheadline.monospacedDigit()).foregroundStyle(c.text)
-                        tool("chevron.right") { go(log, p.index + 1) }.disabled(p.index >= p.count - 1)
-                        tool("plus") { addPage(log, p) }
-                        tool("minus.circle") { confirmDelete = true }
+                        Spacer(minLength: 8)
+                        HStack(spacing: 2) {
+                            tool("arrow.uturn.backward", "Undo") { SketchPad.shared.undo() }
+                            tool("arrow.uturn.forward", "Redo") { SketchPad.shared.redo() }
+                            tool("trash", "Clear page") { clearPage(log, p) }
+                        }
+                        .padding(.horizontal, 4)
+                        .glass(in: Capsule())
+                        HStack(spacing: 2) {
+                            tool("chevron.left", "Previous page") { go(log, p.index - 1) }.disabled(p.index == 0)
+                            Text("\(p.index + 1) / \(p.count)").font(.subheadline.monospacedDigit().weight(.semibold)).fixedSize()
+                            tool("chevron.right", "Next page") { go(log, p.index + 1) }.disabled(p.index >= p.count - 1)
+                            tool("plus", "Add page") { addPage(log, p) }
+                            tool("minus.circle", "Delete page") { confirmDelete = true }
+                        }
+                        .padding(.horizontal, 4)
+                        .glass(in: Capsule())
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    // paper and charts are light: light glass with dark icons, in either mode
+                    .foregroundStyle(MissionsPalette.hex(0x17212b))
+                    .glassGroup()
+                    .environment(\.colorScheme, .light)
+                    .padding(.horizontal, 14).padding(.top, 12)
                 }
-                .background(c.card)
-                SketchHost(log: log, page: p.page, model: model).ignoresSafeArea(edges: .bottom)
-                    .id(Util.str(p.page["id"]) + Util.str(p.page["bg"]))
-            }
             .confirmationDialog(p.count > 1 ? "Delete page \(p.index + 1) of the sketch pad?" : "Clear the only page of the sketch pad, background and all?",
                                 isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(p.count > 1 ? "Delete page" : "Clear page", role: .destructive) { deletePage(log, p) }
@@ -162,9 +177,12 @@ struct SketchScreen: View {
         }
     }
 
-    private func tool(_ icon: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 26, height: 26) }
-            .glassButton().controlSize(.small)
+    private func tool(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 
     private func setPages(_ log: Sortie, _ pages: [JSON]) { app.setLog(log.id, "sketches", pages) }
