@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.43.1';
+const APP_VERSION = '1.43.2';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3375,8 +3375,6 @@ function logbookView() {
 /* The native Missions list: what it shows, sent as JSON each time the page
    renders, and what its taps do. */
 function missionsData() {
-  const hobbs = state.logs.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
-  const nm = state.logs.reduce((sum, l) => { const t = trackStats(l); return sum + (t ? t.nm : 0); }, 0);
   const theme = state.settings.theme || 'auto';
   return {
     dark: theme === 'dark' || (theme === 'auto' && systemPrefersDark()),
@@ -3406,13 +3404,7 @@ function missionsData() {
           current: l.id === state.activeId && mission.id === state.activeMissionId
         }))
       };
-    }),
-    totals: [
-      { label: 'Missions', value: String(state.missions.length), icon: 'text.book.closed' },
-      { label: 'Sorties', value: String(state.logs.length), icon: 'airplane' },
-      { label: 'Hobbs', value: fmtDecimal(hobbs, 1) || '0.0', icon: 'clock' },
-      { label: 'Tracked', value: Math.round(nm) + ' NM', icon: 'point.topleft.down.to.point.bottomright.curvepath' }
-    ]
+    })
   };
 }
 

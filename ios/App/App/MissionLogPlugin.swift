@@ -1143,14 +1143,12 @@ struct MissionsData: Decodable {
         let sorties: [Sortie]
         var detail: String { [name, symbol, date].filter { !$0.isEmpty }.joined(separator: " · ") }
     }
-    struct Stat: Decodable, Hashable { let label, value, icon: String }
     let dark: Bool
     let missions: [Mission]
-    let totals: [Stat]
 }
 
 final class MissionsModel: ObservableObject {
-    @Published var data = MissionsData(dark: false, missions: [], totals: [])
+    @Published var data = MissionsData(dark: false, missions: [])
     @Published var expanded: Set<String> = []
     @Published var toast: String?
     var send: (String, String) -> Void = { _, _ in }
@@ -1218,7 +1216,6 @@ struct MissionsScreen: View {
                     emptyState
                 } else if !searching {
                     if let m = current { hero(m) }
-                    statsRow
                 }
                 if !open.isEmpty {
                     Section { ForEach(open) { missionGroup($0) } } header: { header("Open", open.count) }
@@ -1404,29 +1401,6 @@ struct MissionsScreen: View {
             .padding(.horizontal, 10).padding(.vertical, 5)
             .background(.white.opacity(0.13), in: Capsule())
             .lineLimit(1)
-    }
-
-    private var statsRow: some View {
-        Section {
-            HStack(spacing: 10) {
-                ForEach(model.data.totals, id: \.self) { stat in
-                    VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: stat.icon).font(.callout.weight(.semibold)).foregroundStyle(c.blue)
-                            .frame(width: 32, height: 32).background(c.blueSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(stat.value).font(.title3.weight(.bold)).monospacedDigit().foregroundStyle(c.text)
-                                .lineLimit(1).minimumScaleFactor(0.7)
-                            Text(stat.label).font(.caption.weight(.medium)).foregroundStyle(c.muted)
-                        }
-                    }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(c.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                }
-            }
-        }
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
     }
 
     private func header(_ title: String, _ count: Int) -> some View {
