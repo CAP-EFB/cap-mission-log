@@ -47,6 +47,9 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "missionsToast", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sortiePicker", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "missionDetails", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "storeLoad", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "storeSave", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "storeInfo", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "briefShow", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "briefFrame", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "briefVisible", returnType: CAPPluginReturnPromise),
@@ -194,6 +197,38 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
             host.presentationController?.delegate = delegate
             parent.present(host, animated: true)
         }
+    }
+
+    // MARK: Data store
+
+    /// The saved missions and sorties, from the native store: {json, savedAt}
+    /// or {} when the store is empty (first launch, before migration).
+    @objc func storeLoad(_ call: CAPPluginCall) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            do {
+                if let json = try MissionStore.shared.load() {
+                    call.resolve(["json": json])
+                } else {
+                    call.resolve([:])
+                }
+            } catch {
+                call.reject("could not read the store: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Writes the whole document; resolves once it is on disk.
+    @objc func storeSave(_ call: CAPPluginCall) {
+        guard let json = call.getString("json"), !json.isEmpty else { call.reject("nothing to save"); return }
+        MissionStore.shared.save(json) { error in
+            if let error = error { call.reject("could not save: \(error.localizedDescription)") }
+            else { call.resolve() }
+        }
+    }
+
+    /// Where the store is and what is in it, for Settings and support.
+    @objc func storeInfo(_ call: CAPPluginCall) {
+        call.resolve(MissionStore.shared.info())
     }
 
     // MARK: Brief sections
@@ -2159,6 +2194,89 @@ final class MissionsPanel {
         hosting.view.removeFromSuperview()
         hosting.removeFromParent()
         host = nil
+    }
+}
+
+// MARK: - Native data store
+
+extension Notification.Name {
+    /// Posted on the main queue after the store has written a new document.
+    static let missionStoreChanged = Notification.Name("MissionStoreChanged")
+}
+
+/// The missions and sorties, kept as one JSON document in Application
+/// Support: written atomically on a serial queue, protected while the iPad is
+/// locked, included in iPad backups, with a snapshot per day for the last
+/// seven days. The page is its only writer for now; native screens read it.
+final class MissionStore {
+    static let shared = MissionStore()
+    private let queue = DispatchQueue(label: "io.missionlog.store")
+    private let fm = FileManager.default
+    private var lastSnapshotDay = ""
+
+    private var folder: URL {
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return base.appendingPathComponent("MissionLog", isDirectory: true)
+    }
+    private var file: URL { folder.appendingPathComponent("state.json") }
+    private var snapshots: URL { folder.appendingPathComponent("snapshots", isDirectory: true) }
+
+    private func ensureFolders() throws {
+        try fm.createDirectory(at: snapshots, withIntermediateDirectories: true)
+    }
+
+    func load() throws -> String? {
+        try queue.sync {
+            guard fm.fileExists(atPath: file.path) else { return nil }
+            let data = try Data(contentsOf: file)
+            return String(data: data, encoding: .utf8)
+        }
+    }
+
+    /// The document as Foundation objects, for native screens.
+    func document() -> [String: Any]? {
+        guard let text = try? load(), let data = text.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
+    func save(_ json: String, done: @escaping (Error?) -> Void) {
+        queue.async {
+            do {
+                try self.ensureFolders()
+                let data = Data(json.utf8)
+                try data.write(to: self.file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                self.snapshotIfNewDay(data)
+                DispatchQueue.main.async { NotificationCenter.default.post(name: .missionStoreChanged, object: nil) }
+                done(nil)
+            } catch {
+                done(error)
+            }
+        }
+    }
+
+    // One copy per day, the last seven kept: a way back if a day's work goes wrong.
+    private func snapshotIfNewDay(_ data: Data) {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        let day = f.string(from: Date())
+        guard day != lastSnapshotDay else { return }
+        let target = snapshots.appendingPathComponent("state-\(day).json")
+        if !fm.fileExists(atPath: target.path) {
+            try? data.write(to: target, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
+        lastSnapshotDay = day
+        let old = ((try? fm.contentsOfDirectory(atPath: snapshots.path)) ?? [])
+            .filter { $0.hasPrefix("state-") }.sorted()
+        for name in old.dropLast(7) { try? fm.removeItem(at: snapshots.appendingPathComponent(name)) }
+    }
+
+    func info() -> [String: Any] {
+        queue.sync {
+            let size = (try? fm.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+            let days = ((try? fm.contentsOfDirectory(atPath: snapshots.path)) ?? []).filter { $0.hasPrefix("state-") }.count
+            return ["path": file.path, "bytes": size, "snapshots": days]
+        }
     }
 }
 

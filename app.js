@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.48.0';
+const APP_VERSION = '1.49.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -2809,9 +2809,26 @@ function openDb() {
   return dbPromise;
 }
 
+/* The native store (MissionStore, a file in Application Support) is the main
+   copy. IndexedDB and the localStorage mirror stay as second copies until the
+   app is fully native; on load the newest of the three wins, so logs saved
+   before the native store are picked up and written to it on the next save. */
+async function readNativeState() {
+  try {
+    const result = await Native.MissionLog.storeLoad();
+    if (!result || !result.json) return null;
+    const parsed = JSON.parse(result.json);
+    return parsed && Array.isArray(parsed.logs) ? parsed : null;
+  } catch (err) {
+    console.warn('native store read failed', err);
+    return null;
+  }
+}
+
 async function readState() {
   let fromLocal = null;
   let fromDb = null;
+  const fromNative = await readNativeState();
 
   // localStorage is synchronous and the most reliable mirror; read it first.
   try {
@@ -2842,17 +2859,27 @@ async function readState() {
     console.warn('IndexedDB read failed', err);
   }
 
-  if (fromLocal && fromDb) {
-    const localTime = fromLocal.savedAt || fromLocal.updatedAt || 0;
-    const dbTime = fromDb.savedAt || fromDb.updatedAt || 0;
-    return localTime >= dbTime ? fromLocal : fromDb;
-  }
-  return fromLocal || fromDb;
+  const time = st => (st && (st.savedAt || st.updatedAt)) || 0;
+  const newest = [fromNative, fromDb, fromLocal].filter(Boolean)
+    .reduce((best, st) => (!best || time(st) > time(best) ? st : best), null);
+  stateNeedsMigration = !!newest && newest !== fromNative;
+  return newest;
 }
+
+// The newest copy came from the web storage: write it to the native store now.
+let stateNeedsMigration = false;
 
 async function writeState() {
   const json = JSON.stringify(state);
   let ok = true;
+
+  // the main copy: the native store
+  try {
+    await Native.MissionLog.storeSave({ json });
+  } catch (err) {
+    console.warn('native store write failed', err);
+    ok = false;
+  }
 
   try {
     const db = await openDb();
@@ -2912,6 +2939,7 @@ function save(quiet) {
   setSaveStatus('saving', 'Saving…');
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
+    saveTimer = null;
     if (saveInFlight) return;
     saveInFlight = true;
     try {
@@ -2930,6 +2958,14 @@ function save(quiet) {
   opsReminderTimer = setTimeout(() => { scheduleOpsReminder(); syncSortieActivity(); }, 1500);
   clearTimeout(trackSyncTimer);
   trackSyncTimer = setTimeout(syncTrackRecorder, 1200);
+}
+
+// Write a pending save at once (the app is going to the background).
+function flushSave() {
+  if (!saveTimer || !state) return;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  writeState().catch(err => console.warn('save on leave failed', err));
 }
 
 /* ---------- theme / wake lock ---------- */
@@ -8789,7 +8825,7 @@ async function boot() {
   loadSavedMapAreas();
 
   setSaveStatus('saved', loaded ? 'Saved ' + fmtClock(state.savedAt ? new Date(state.savedAt) : new Date()) : 'On this device');
-  if (!loaded) save();
+  if (!loaded || stateNeedsMigration) save();
 
   // Re-check the theme when the system changes while set to Auto.
   if (window.matchMedia) {
@@ -8806,6 +8842,7 @@ async function boot() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       mirrorState();
+      flushSave();
       return;
     }
     if (state.settings.keepAwake) syncWakeLock();
