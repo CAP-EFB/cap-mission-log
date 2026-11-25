@@ -420,8 +420,8 @@ final class SketchControlBar: UIView {
         backgroundColor = .clear
         overrideUserInterfaceStyle = .light   // paper and charts are light
         background.configuration = Self.style(capsule: true)
-        background.showsMenuAsPrimaryAction = true
         background.accessibilityLabel = "Background"
+        background.addAction(UIAction { [weak self] _ in self?.chooseBackground() }, for: .touchUpInside)
         addSubview(background)
 
         let items: [(String, String, (SketchControls) -> () -> Void)] = [
@@ -481,13 +481,27 @@ final class SketchControlBar: UIView {
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         config.attributedTitle = title
         background.configuration = config
-        background.menu = UIMenu(title: "Background", children: Sketches.backgrounds.map { key, label in
-            UIAction(title: label, state: key == c.background ? .on : .off) { [weak self] _ in self?.controls?.setBackground(key) }
-        })
         pageLabel.text = "\(c.index + 1) / \(c.count)"
         buttons.first { $0.accessibilityLabel == "Previous page" }?.isEnabled = c.index > 0
         buttons.first { $0.accessibilityLabel == "Next page" }?.isEnabled = c.index < c.count - 1
         setNeedsLayout()
+    }
+
+    /// The backgrounds in a popover beside the button. (A button menu on iOS 26 grows out of
+    /// the button and hides it while open.)
+    private func chooseBackground() {
+        guard let c = controls, let top = Present.top else { return }
+        let list = BackgroundList(current: c.background) { [weak self, weak top] key in
+            top?.dismiss(animated: true)
+            if key != c.background { self?.controls?.setBackground(key) }
+        }
+        let host = UIHostingController(rootView: list)
+        host.modalPresentationStyle = .popover
+        host.preferredContentSize = CGSize(width: 240, height: CGFloat(Sketches.backgrounds.count) * 48 + 16)
+        host.popoverPresentationController?.sourceView = background
+        host.popoverPresentationController?.sourceRect = background.bounds
+        host.popoverPresentationController?.permittedArrowDirections = [.up]
+        top.present(host, animated: true)
     }
 
     override func layoutSubviews() {
@@ -502,5 +516,28 @@ final class SketchControlBar: UIView {
     /// Only the buttons take touches; the rest of the page draws.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         background.frame.contains(point) || rightStack.frame.contains(point)
+    }
+}
+
+/// The sketch backgrounds to choose from, the current one ticked.
+private struct BackgroundList: View {
+    let current: String
+    let choose: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Sketches.backgrounds, id: \.0) { key, label in
+                Button { choose(key) } label: {
+                    HStack {
+                        Text(label).font(.body.weight(key == current ? .semibold : .regular))
+                        Spacer()
+                        if key == current { Image(systemName: "checkmark").font(.body.weight(.semibold)).foregroundStyle(Theme.blue) }
+                    }
+                    .padding(.horizontal, 18).frame(height: 48).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 8)
     }
 }
