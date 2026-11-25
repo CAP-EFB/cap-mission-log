@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.43.5';
+const APP_VERSION = '1.43.6';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3442,17 +3442,7 @@ function nativeMissionsVisible(visible) {
   if (nativeMissionsOn) Native.MissionLog.missionsVisible({ visible }).catch(() => {});
 }
 
-// Make a mission the current one, on its last sortie.
-function selectMission(id) {
-  if (!missionById(id) || state.activeMissionId === id) return;
-  const sorties = missionSorties(id);
-  state.activeMissionId = id;
-  state.activeId = sorties.length ? sorties[sorties.length - 1].id : '';
-  save();
-}
-
 const MISSIONS_ACTIONS = {
-  selectMission: id => { selectMission(id); render(); },
   openSortie: id => switchLog(id),
   selectSortie: id => {
     const log = state.logs.find(l => l.id === id);
@@ -3465,8 +3455,8 @@ const MISSIONS_ACTIONS = {
   copySortie: id => duplicateSortie(id),
   deleteSortie: id => deleteLog(id, true),
   addMission: () => openNewMissionSheet(),
-  addSortie: id => { selectMission(id); render(); addSortie(); },
-  missionDetails: id => { selectMission(id); render(); openMissionSheet(); },
+  addSortie: id => addSortie(id),
+  missionDetails: id => openMissionSheet(id),
   toggleClosed: id => { const m = missionById(id); if (m) setMissionClosed(m, !m.closed); }
 };
 
@@ -3533,9 +3523,17 @@ function openNewMissionSheet() {
 }
 
 // The picked mission's own details, from Missions or the header.
-function openMissionSheet() {
-  const mission = activeMission();
+// The mission Mission details is open for: any mission from the Missions list,
+// without making it current; the current one from the header.
+let detailsMissionId = '';
+function detailsMission() {
+  return missionById(detailsMissionId) || activeMission();
+}
+
+function openMissionSheet(id) {
+  const mission = missionById(id) || activeMission();
   if (!mission) { openNewMissionSheet(); return; }
+  detailsMissionId = mission.id;
   openSheet({
     title: 'Mission details',
     sub: 'Shared by every sortie',
@@ -3546,7 +3544,7 @@ function openMissionSheet() {
     footer: `<button type="button" class="btn danger left" data-act="del-mission">Delete mission</button>
       <button type="button" class="btn" data-act="toggle-mission-closed">${mission.closed ? 'Reopen mission' : 'Close mission'}</button>
       <button type="button" class="btn primary" data-close>Done</button>`,
-    onClose: () => render()
+    onClose: () => { detailsMissionId = ''; render(); }
   });
 }
 
@@ -3617,8 +3615,8 @@ function selectInput(path, value, options, label) {
 /* The Add sortie form, a native form sheet. A new sortie starts from the last
    one of the mission (crew, frequencies, search area). Copying a sortie needs
    no form. */
-function openAddSortieSheet() {
-  const mission = activeMission();
+function openAddSortieSheet(missionId) {
+  const mission = missionById(missionId) || activeMission();
   if (!mission) { openNewMissionSheet(); return; }
   const sorties = missionSorties(mission.id);
   const prev = sorties[sorties.length - 1];
@@ -3711,6 +3709,7 @@ function createSortie(mission, values, source) {
     toast(label + ' added · a copy of ' + sortieLabel(source, sorties.indexOf(source)));
     return log;
   }
+  state.activeMissionId = mission.id;
   state.activeId = log.id;
   activeTab = 'plan';   // check the copied brief
   save();
@@ -6557,22 +6556,29 @@ function createLog() {
   openNewMissionSheet();
 }
 
-function addSortie() {
-  if (!activeMission()) { openNewMissionSheet(); return; }
-  if (activeMission().closed) { closeSheet(); toast('Mission closed · reopen it to add a sortie'); return; }
-  openAddSortieSheet();
+// Add a sortie to a mission (the current one unless named); it becomes current.
+function addSortie(missionId) {
+  const mission = missionById(missionId) || activeMission();
+  if (!mission) { openNewMissionSheet(); return; }
+  if (mission.closed) { closeSheet(); toast('Mission closed · reopen it to add a sortie'); return; }
+  openAddSortieSheet(mission.id);
 }
 
 function deleteMission() {
-  const mission = activeMission();
+  const mission = detailsMission();
   if (!mission) return;
   const sorties = missionSorties(mission.id);
   if (!confirm('Delete mission ' + missionTitle(mission) + ' and its ' + sorties.length + ' sortie' +
     (sorties.length === 1 ? '' : 's') + '? This cannot be undone.')) return;
   state.logs = state.logs.filter(l => l.missionId !== mission.id);
   state.missions = state.missions.filter(m => m !== mission);
-  state.activeMissionId = (missionsInOrder().find(m => !m.closed) || {}).id || '';
-  state.activeId = '';
+  if (state.activeMissionId === mission.id) {
+    // the current mission went: pick the newest open one, on its last sortie
+    const next = missionsInOrder().find(m => !m.closed);
+    const rest = next ? missionSorties(next.id) : [];
+    state.activeMissionId = next ? next.id : '';
+    state.activeId = rest.length ? rest[rest.length - 1].id : '';
+  }
   activeTab = 'logbook';
   closeSheet();
   save();
@@ -7715,7 +7721,7 @@ const actions = {
   // the header's mission: its details, or Add Mission when none is picked
   'edit-mission': () => openMissionSheet(),
   'toggle-mission-closed': () => {
-    const mission = activeMission();
+    const mission = detailsMission();
     if (mission) setMissionClosed(mission, !mission.closed);
   },
   'show-missions': () => switchTab('logbook'),
@@ -8050,7 +8056,7 @@ const actions = {
   },
   'mission-today': () => {
     // The local calendar date, as it would be written on the paper form.
-    const mission = activeMission();
+    const mission = detailsMission();
     if (!mission) return;
     mission.date = todayMissionDate();
     const input = $('[data-bind="m.date"]');
@@ -8209,8 +8215,8 @@ document.addEventListener('input', event => {
   const value = el.type === 'checkbox' ? el.checked : el.value;
   if (path.startsWith('settings.')) setPath(state, path, value);
   else if (path.startsWith('m.')) {
-    // the picked mission's own fields, from Mission details
-    const mission = activeMission();
+    // the mission's own fields, from Mission details
+    const mission = detailsMission();
     if (!mission) return;
     setPath(mission, path.slice(2), value);
     mission.updatedAt = Date.now();

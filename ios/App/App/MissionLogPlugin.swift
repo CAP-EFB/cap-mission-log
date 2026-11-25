@@ -1410,12 +1410,8 @@ struct MissionsScreen: View {
         Binding(
             get: { model.expanded.contains(m.id) },
             set: { open in
-                if open {
-                    model.expanded.insert(m.id)
-                    if !m.current { model.send("selectMission", m.id) }   // opening a mission makes it current
-                } else {
-                    model.expanded.remove(m.id)
-                }
+                // opening a mission only shows its sorties; picking one makes it current
+                if open { model.expanded.insert(m.id) } else { model.expanded.remove(m.id) }
             })
     }
 
@@ -1458,9 +1454,6 @@ struct MissionsScreen: View {
             }
             .padding(.vertical, 6)
             .contextMenu {
-                if !m.current {
-                    Button { model.send("selectMission", m.id) } label: { Label("Make current", systemImage: "checkmark.circle") }
-                }
                 Button { model.send("missionDetails", m.id) } label: { Label("Mission details", systemImage: "info.circle") }
                 if !m.closed {
                     Button { model.send("addSortie", m.id) } label: { Label("Add sortie", systemImage: "plus") }
