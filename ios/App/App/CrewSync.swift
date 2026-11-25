@@ -150,15 +150,90 @@ enum SyncCore {
         return out
     }
 
-    /// Applies changes stamped elsewhere where they are newer than ours. Returns whether anything changed.
+    // MARK: text typed by more than one person
+
+    /// The free-text fields (notes, the brief's and debrief's long fields, observation text, checkpoint
+    /// remarks): two people typing in one at once both keep their text. Short fields (times, Hobbs,
+    /// choices) take the latest value, as merging digits would make nonsense.
+    static let areaPaths: Set<String> = {
+        let doc = SortieDoc(root: Blank.log(missionId: ""))
+        var out: Set<String> = ["notes"]
+        for s in BriefCatalog.sections(doc, hasPlan: true) + DebriefCatalog.sections(doc, true) {
+            for g in s.groups { for r in g.rows { if case let .area(path, _, _) = r { out.insert(path) } } }
+        }
+        return out
+    }()
+    static func isText(_ path: String) -> Bool {
+        areaPaths.contains(path) || (path.hasPrefix("observations#") && path.hasSuffix(".text")) || (path.hasPrefix("entries#") && path.hasSuffix(".note"))
+    }
+
+    /// Two edits of the same text made from `base`: each is where it was made (common start and end
+    /// trimmed); edits in different places both apply, edits that meet or overlap keep both, the
+    /// lower iPad's first, so every iPad gets the same text.
+    static func merge3(base: String, _ x: (text: String, peer: String), _ y: (text: String, peer: String)) -> String {
+        let b = Array(base)
+        func region(_ s: String) -> (start: Int, end: Int, ins: [Character]) {
+            let a = Array(s)
+            var p = 0
+            while p < min(a.count, b.count), a[p] == b[p] { p += 1 }
+            var q = 0
+            while q < min(a.count, b.count) - p, a[a.count - 1 - q] == b[b.count - 1 - q] { q += 1 }
+            return (p, b.count - q, Array(a[p..<(a.count - q)]))
+        }
+        let (f, s) = x.peer <= y.peer ? (x, y) : (y, x)
+        let r1 = region(f.text), r2 = region(s.text)
+        let samePoint = r1.start == r1.end && r2.start == r2.end && r1.start == r2.start
+        if !samePoint && r1.end <= r2.start {
+            return String(b[..<r1.start] + r1.ins + b[r1.end..<r2.start] + r2.ins + b[r2.end...])
+        }
+        if !samePoint && r2.end <= r1.start {
+            return String(b[..<r2.start] + r2.ins + b[r2.end..<r1.start] + r1.ins + b[r1.end...])
+        }
+        let lo = min(r1.start, r2.start), hi = max(r1.end, r2.end)
+        // two additions at one point, as two lines (or words) rather than run together
+        var join: [Character] = []
+        if let last = r1.ins.last, let first = r2.ins.first, !last.isWhitespace, !first.isWhitespace {
+            let lineStart = lo == 0 || b[lo - 1] == "\n"
+            join = lineStart || r1.ins.contains("\n") || r2.ins.contains("\n") ? ["\n"] : [" "]
+        }
+        return String(b[..<lo] + r1.ins + join + r2.ins + b[hi...])
+    }
+
+    /// A change from another iPad: the path, the value, its stamp, and for a text field the text it was made from.
+    struct Change { let path: String; let value: Any; let stamp: SyncStamp; let base: String? }
+
+    /// Applies changes from other iPads. A change already seen (from its iPad, by stamp) is skipped. A
+    /// text field changed here and there from the same text keeps both edits; otherwise the newer
+    /// stamp wins. `synced` is each text field's last shared text, what catching up merges from.
+    /// Returns whether anything changed.
     @discardableResult
-    static func merge(_ flat: inout [String: Any], _ clock: inout [String: String], _ changes: [(String, Any, SyncStamp)]) -> Bool {
+    static func merge(_ flat: inout [String: Any], _ clock: inout [String: String], seen: inout [String: String],
+                      synced: inout [String: String], me: String, _ changes: [Change]) -> Bool {
         var changed = false
-        for (path, value, stamp) in changes {
-            if let mine = clock[path].flatMap(SyncStamp.init), !(mine < stamp) { continue }
-            clock[path] = stamp.text
-            if !same(flat[path], value) { changed = true }
-            if (value as? String) == removed { flat.removeValue(forKey: path) } else { flat[path] = value }
+        for c in changes {
+            let key = c.path + "|" + c.stamp.p
+            if let s = seen[key].flatMap(SyncStamp.init), !(s < c.stamp) { continue }
+            seen[key] = c.stamp.text
+            let mine = clock[c.path].flatMap(SyncStamp.init)
+            let later = mine.map { max($0, c.stamp) } ?? c.stamp
+            if isText(c.path), let base = c.base, let r = c.value as? String {
+                let l = (flat[c.path] as? String) ?? ""
+                if l == r { clock[c.path] = later.text; synced[c.path] = r; continue }
+                if l == base {   // unchanged here: theirs
+                    flat[c.path] = r; clock[c.path] = later.text; synced[c.path] = r; changed = true; continue
+                }
+                if r != base {   // both edited from the same text: both kept
+                    let m = merge3(base: base, (l, me), (r, c.stamp.p))
+                    if m != l { changed = true }
+                    flat[c.path] = m; clock[c.path] = later.text; synced[c.path] = m
+                    continue
+                }
+            }
+            if let mine, !(mine < c.stamp) { continue }
+            clock[c.path] = c.stamp.text
+            if !same(flat[c.path], c.value) { changed = true }
+            if (c.value as? String) == removed { flat.removeValue(forKey: c.path) } else { flat[c.path] = c.value }
+            if isText(c.path), let s = c.value as? String { synced[c.path] = s }
         }
         return changed
     }
@@ -190,7 +265,9 @@ final class CrewSync: NSObject, ObservableObject {
     private var clock: [String: String] = [:]
     private var lastT: Int64 = 0
     private var counter = 0
-    private var outbox: [String: (Any, SyncStamp)] = [:]
+    private var outbox: [String: (value: Any, stamp: SyncStamp, base: String?)] = [:]
+    private var seen: [String: String] = [:]     // path|iPad → the last stamp applied from that iPad
+    private var synced: [String: String] = [:]   // text field → its last shared text
     private var sendWork: DispatchWorkItem?
 
     var device: String {
@@ -237,8 +314,9 @@ final class CrewSync: NSObject, ObservableObject {
         sortieId = sortie.id
         role = .hosting
         flat = SyncCore.flatten(sortie.json)
-        clock = loadClock(sortie.id)
+        loadState(sortie.id)
         for k in flat.keys where clock[k] == nil { clock[k] = stamp().text }   // what is there now is this iPad's
+        for (k, v) in flat where SyncCore.isText(k) && synced[k] == nil { synced[k] = v as? String }
         saveClock()
         let s = makeSession()
         let mission = AppState.shared.mission(sortie.missionId) ?? [:]
@@ -297,7 +375,7 @@ final class CrewSync: NSObject, ObservableObject {
         browser?.stopBrowsingForPeers(); browser = nil
         session?.disconnect(); session = nil
         role = .off; sortieId = ""; connected = []; lost = []; nearby = []; joining = nil; hostPeer = nil
-        accepted = []; flat = [:]; clock = [:]; outbox = [:]
+        accepted = []; flat = [:]; clock = [:]; outbox = [:]; seen = [:]; synced = [:]
     }
 
     // MARK: local edits
@@ -311,7 +389,10 @@ final class CrewSync: NSObject, ObservableObject {
         for (path, value) in changes {
             let s = stamp()
             clock[path] = s.text
-            outbox[path] = (value, s)
+            seen[path + "|" + device] = s.text
+            // a text edit goes with the text it was made from (the first in a burst of keystrokes)
+            let base = SyncCore.isText(path) ? (outbox[path]?.base ?? (flat[path] as? String) ?? "") : nil
+            outbox[path] = (value, s, base)
         }
         flat = next   // tombstones included: they outlive their records
         saveClock()
@@ -323,7 +404,7 @@ final class CrewSync: NSObject, ObservableObject {
 
     private func flush() {
         guard !outbox.isEmpty else { return }
-        let items = outbox.map { [$0.key, $0.value.0, $0.value.1.text] as [Any] }
+        let items = outbox.map { [$0.key, $0.value.value, $0.value.stamp.text, $0.value.base ?? NSNull()] as [Any] }
         outbox = [:]
         send(["t": "changes", "items": items])
     }
@@ -349,7 +430,9 @@ final class CrewSync: NSObject, ObservableObject {
                     guard let a = SyncStamp(mine) else { return false }
                     return theirs[path].flatMap(SyncStamp.init).map { $0 < a } ?? true
                 }
-                let items = newer.map { [$0.key, flat[$0.key] ?? SyncCore.removed, $0.value] as [Any] }
+                // text goes with its last shared text, so edits made apart are merged, not replaced
+                let items = newer.map { [$0.key, flat[$0.key] ?? SyncCore.removed, $0.value,
+                                         SyncCore.isText($0.key) ? (synced[$0.key] ?? "") as Any : NSNull()] as [Any] }
                 if !items.isEmpty { send(["t": "changes", "items": items], to: [peer]) }
             }
         case "snapshot":
@@ -357,18 +440,21 @@ final class CrewSync: NSObject, ObservableObject {
             AppState.shared.adoptShared(sortie: sortie, mission: m["mission"] as? JSON)
             flat = SyncCore.flatten(AppState.shared.logs.first { $0.id == sortieId }?.json ?? sortie)
             clock = (m["clock"] as? [String: String]) ?? [:]
+            seen = [:]
+            synced = Dictionary(uniqueKeysWithValues: flat.compactMap { k, v in SyncCore.isText(k) ? (v as? String).map { (k, $0) } : nil })
             for (path, value) in (m["tombstones"] as? JSON) ?? [:] { flat[path] = value }
             clock.values.compactMap(SyncStamp.init).forEach(observe)
             saveClock()
             joining = nil
             Toaster.shared.show("Joined \(peer.displayName)'s sortie")
         case "changes":
-            let items: [(String, Any, SyncStamp)] = ((m["items"] as? [[Any]]) ?? []).compactMap { i in
-                guard i.count == 3, let path = i[0] as? String, let st = (i[2] as? String).flatMap(SyncStamp.init) else { return nil }
-                return (path, i[1], st)
+            let changes: [SyncCore.Change] = ((m["items"] as? [[Any]]) ?? []).compactMap { i in
+                guard i.count >= 3, let path = i[0] as? String, let st = (i[2] as? String).flatMap(SyncStamp.init) else { return nil }
+                return SyncCore.Change(path: path, value: i[1], stamp: st, base: i.count > 3 ? i[3] as? String : nil)
             }
-            items.forEach { observe($0.2) }
-            guard SyncCore.merge(&flat, &clock, items) else { return }
+            let items = changes.map { ($0.path, $0.value, $0.stamp) }
+            changes.forEach { observe($0.stamp) }
+            guard SyncCore.merge(&flat, &clock, seen: &seen, synced: &synced, me: device, changes) else { return }
             saveClock()
             // the sketch pages whose strokes changed: their drawings are rebuilt, and the one on screen takes the strokes live
             let pages = Set(items.compactMap { item -> String? in
@@ -379,6 +465,7 @@ final class CrewSync: NSObject, ObservableObject {
             applyingRemote = true
             AppState.shared.applyShared(sortieId: sortieId, json: SyncCore.unflatten(flat), strokePages: pages)
             applyingRemote = false
+            NotificationCenter.default.post(name: .crewSyncApplied, object: nil)
             for page in pages {
                 let erased = Set(flat.filter { $0.key.hasPrefix("sketches#\(page).pkStrokes#") && ($0.value as? String) == SyncCore.deleted }
                     .map { String($0.key.split(separator: "#").last ?? "") })
@@ -420,15 +507,19 @@ final class CrewSync: NSObject, ObservableObject {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("MissionLog/sync-\(id).json")
     }
-    private func loadClock(_ id: String) -> [String: String] {
-        (try? Data(contentsOf: clockURL(id))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: String] } ?? [:]
+    private func loadState(_ id: String) {
+        let saved = (try? Data(contentsOf: clockURL(id))).flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? JSON } ?? [:]
+        clock = (saved["clock"] as? [String: String]) ?? [:]
+        seen = (saved["seen"] as? [String: String]) ?? [:]
+        synced = (saved["synced"] as? [String: String]) ?? [:]
     }
     private var saveWork: DispatchWorkItem?
     private func saveClock() {
-        let id = sortieId, table = clock
+        let id = sortieId
+        let state: JSON = ["clock": clock, "seen": seen, "synced": synced]
         saveWork?.cancel()
         let w = DispatchWorkItem { [weak self] in
-            guard let self, let data = try? JSONSerialization.data(withJSONObject: table) else { return }
+            guard let self, let data = try? JSONSerialization.data(withJSONObject: state) else { return }
             try? data.write(to: self.clockURL(id), options: .atomic)
         }
         saveWork = w
@@ -454,7 +545,7 @@ extension CrewSync: MCSessionDelegate, MCNearbyServiceAdvertiserDelegate, MCNear
                 if role == .off, joining != nil {
                     role = .joined
                     let mine = AppState.shared.logs.first { $0.id == sortieId }
-                    if let mine { flat = SyncCore.flatten(mine.json); clock = loadClock(sortieId); joining = nil }
+                    if let mine { flat = SyncCore.flatten(mine.json); loadState(sortieId); joining = nil }
                     hello(peerID, fresh: mine == nil)
                 } else {
                     hello(peerID, fresh: false)   // catch up on what each missed
@@ -584,4 +675,9 @@ struct CrewPanel: View {
         .onAppear { name = sync.myName; sync.browse() }
         .onDisappear { app.setSetting("crewName", name); sync.stopBrowsing() }
     }
+}
+
+extension Notification.Name {
+    /// Edits from the crew were applied to the shared sortie: screens holding a copy reload it.
+    static let crewSyncApplied = Notification.Name("crewSyncApplied")
 }

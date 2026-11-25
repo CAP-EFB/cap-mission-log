@@ -180,7 +180,22 @@ struct NotesTextView: UIViewRepresentable {
 
     func updateUIView(_ tv: UITextView, context: Context) {
         tv.textColor = dark ? UIColor(white: 0.92, alpha: 1) : UIColor(red: 0.09, green: 0.13, blue: 0.17, alpha: 1)
-        if !tv.isFirstResponder && tv.text != text && !editor.dictating { tv.text = text }
+        if tv.text != text && !editor.dictating {
+            if tv.isFirstResponder {
+                // typing here saves at once, so a difference is the crew's: take it, the cursor kept with
+                // the text it was in (moved along by what they added before it)
+                guard tv.markedTextRange == nil else { return }
+                let old = tv.text as NSString, new = text as NSString
+                var p = 0
+                while p < min(old.length, new.length), old.character(at: p) == new.character(at: p) { p += 1 }
+                let sel = tv.selectedRange
+                tv.text = text
+                let loc = sel.location <= p ? sel.location : max(p, sel.location + new.length - old.length)
+                tv.selectedRange = NSRange(location: min(loc, new.length), length: 0)
+            } else {
+                tv.text = text
+            }
+        }
         editor.view = tv
     }
 

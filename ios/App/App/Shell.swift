@@ -70,6 +70,11 @@ struct RootView: View {
         .preferredColorScheme(Util.str(app.setting("theme")) == "dark" ? .dark : Util.str(app.setting("theme")) == "light" ? .light : nil)
         .onAppear(perform: wire)
         .onChange(of: app.activeId) { _ in if app.activeSortie == nil && tab != .missions { tab = .missions } }
+        // the crew's edits show at once on the screens that hold a copy of the sortie
+        .onReceive(NotificationCenter.default.publisher(for: .crewSyncApplied)) { _ in
+            if tab == .brief { loadBrief() }
+            if tab == .debrief { loadDebrief() }
+        }
     }
 
     // MARK: header
