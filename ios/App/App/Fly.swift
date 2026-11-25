@@ -613,51 +613,122 @@ struct HobbsKeypad: View {
     let entryId: String
     let dark: Bool
     let done: () -> Void
-    @State private var value = ""
-    @State private var fresh = true
+    @State private var hobbs = ""
+    @State private var tach = ""
+    @State private var onTach = false
+    @State private var fresh = true   // a suggested reading: the first digit replaces it
+    @State private var problem = ""
+
+    /// Engine Start and Shut Down carry a tach reading as well.
+    private static let tachKey = ["engine-start": "tachStart", "shut-down": "tachEnd"]
+    private var entry: JSON? { app.activeSortie?.entries.first { Util.str($0["id"]) == entryId } }
+    private var tachKey: String? { Self.tachKey[Util.str(entry?["kind"])] }
 
     var body: some View {
         VStack(spacing: 10) {
-            Text("Hobbs").font(.headline)
-            Text(value.isEmpty ? "—" : value).font(.system(size: 30, weight: .bold, design: .monospaced))
-                .frame(maxWidth: .infinity).padding(.vertical, 6)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.12)))
-            let keys = ["7", "8", "9", "4", "5", "6", "1", "2", "3", ".", "0", "⌫"]
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: 8), count: 3), spacing: 8) {
+            HStack {
+                Text(Util.str(entry?["event"]).isEmpty ? "Hobbs" : Util.str(entry?["event"])).font(.headline)
+                Spacer()
+                Text(Zulu.fmt(Util.str(entry?["time"]))).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                meter("Hobbs", hobbs, active: !onTach) { switchTo(tach: false) }
+                if tachKey != nil { meter("Tach", tach, active: onTach) { switchTo(tach: true) } }
+            }
+            let keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "⌫", "−0.1", "Clear", "+0.1"]
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
                 ForEach(keys, id: \.self) { k in
+                    let aux = k.count > 1 || k == "⌫"
                     Button { press(k) } label: {
-                        Text(k).font(.title2.weight(.semibold)).frame(width: 64, height: 48)
-                            .background(RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.15)))
+                        Text(k).font(aux ? .body.weight(.semibold) : .title2.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .foregroundStyle(aux ? Theme.blue : .primary)
+                            .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .fill(aux ? Theme.blue.opacity(0.12) : Color.secondary.opacity(0.14)))
                     }
                     .buttonStyle(.plain)
                 }
             }
+            if !problem.isEmpty { Text(problem).font(.footnote).foregroundStyle(.red) }
+            Text(tachKey != nil ? "On G1000 aircraft tach is ENG HOURS (ENGINE, then SYSTEM)." : "Type the reading, or adjust the last one with ±0.1.")
+                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
             HStack {
                 Button("Skip") { done() }.glassButton()
                 Spacer()
-                Button("Save") { save() }.glassButton(prominent: true)
+                if tachKey != nil && !onTach {
+                    Button("Next: tach") { switchTo(tach: true) }.glassButton(prominent: true)
+                } else {
+                    Button("Save") { save() }.glassButton(prominent: true)
+                }
             }
         }
         .padding(16)
-        .frame(width: 240)
-        .onAppear {
-            if let log = app.activeSortie, let e = log.entries.first(where: { Util.str($0["id"]) == entryId }) { value = Util.str(e["hobbs"]) }
-        }
+        .frame(width: tachKey != nil ? 300 : 260)
+        .onAppear(perform: load)
     }
 
-    /// The first key replaces the suggested reading; the rest type on.
+    private func meter(_ label: String, _ value: String, active: Bool, tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text(value.isEmpty ? "0.0" : value)
+                    .font(.system(size: 28, weight: .bold, design: .monospaced))
+                    .foregroundStyle(value.isEmpty ? .secondary : (active && fresh ? Theme.blue : .primary))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.secondary.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(active ? Theme.blue : .clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func load() {
+        guard let log = app.activeSortie, let e = entry else { return }
+        hobbs = Util.str(e["hobbs"])
+        if let key = tachKey {
+            // Shut Down starts from the Engine Start tach, ready to be adjusted upwards
+            let own = log.s("times." + key)
+            tach = !own.isEmpty ? own : key == "tachEnd" ? log.s("times.tachStart") : ""
+        }
+        fresh = true
+    }
+
+    private func switchTo(tach: Bool) {
+        onTach = tach
+        fresh = true
+    }
+
+    /// As on a calculator: a suggested reading is replaced by the first digit, while ⌫ and ±0.1 adjust it.
     private func press(_ k: String) {
-        if k == "⌫" { if !value.isEmpty { value.removeLast() }; fresh = false; return }
-        if fresh { value = ""; fresh = false }
-        if k == "." && value.contains(".") { return }
-        value += k
+        problem = ""
+        var value = onTach ? tach : hobbs
+        let decimals = value.split(separator: ".", omittingEmptySubsequences: false).dropFirst().first?.count ?? 0
+        switch k {
+        case "+0.1", "−0.1":
+            guard let n = Double(value) else { return }
+            value = String(format: "%.\(max(1, decimals))f", max(0, n + (k == "+0.1" ? 0.1 : -0.1)))
+        case "Clear": value = ""
+        case "⌫": if !value.isEmpty { value.removeLast() }
+        case ".":
+            if fresh || value.isEmpty { value = "0." } else if !value.contains(".") { value += "." }
+        default:
+            if fresh { value = k }
+            else if value.count < 8 && !(value.contains(".") && decimals >= 2) { value += k }
+        }
+        fresh = false
+        if onTach { tach = value } else { hobbs = value }
     }
 
     private func save() {
-        guard let log = app.activeSortie, let e = log.entries.first(where: { Util.str($0["id"]) == entryId }) else { done(); return }
-        var v = e
-        v["hobbs"] = value.trimmingCharacters(in: .whitespaces)
+        let clean = { (v: String) -> String in var t = v.trimmingCharacters(in: .whitespaces); if t.hasSuffix(".") { t.removeLast() }; return t }
+        let h = clean(hobbs), t = clean(tach)
+        if !h.isEmpty && Double(h) == nil { problem = "Enter a valid Hobbs reading"; return }
+        if tachKey != nil && !t.isEmpty && Double(t) == nil { problem = "Enter a valid tach reading"; return }
+        guard let log = app.activeSortie, var v = entry else { done(); return }
+        v["hobbs"] = h
         app.saveEntry(v, id: entryId)
+        if let key = tachKey { app.setLogField(log.id, "times." + key, t) }
         done()
     }
 }
