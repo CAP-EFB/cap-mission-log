@@ -1951,3 +1951,7 @@ html.page-full .toast.show { transform: translate(-50%, 0); }
   .page-fill.brief-split { flex-direction: column; }
   .brief-nav { width: auto; max-height: 38%; }
 }
+
+/* a Brief section drawn natively: the form fills the pane */
+.brief-pane.native { padding: 0; overflow: hidden; display: flex; }
+.brief-native { flex: 1; min-height: 0; }

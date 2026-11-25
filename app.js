@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.47.3';
+const APP_VERSION = '1.48.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3149,6 +3149,7 @@ function render() {
 
   updateOutputs();
   if (activeTab === 'logbook') showNativeMissions(); else hideNativeMissions();
+  if (activeTab === 'plan' && $('#brief-native')) showNativeBrief(); else hideNativeBrief();
 
   // Each drops its controller when its canvas is not on the current tab.
   setupSketch();
@@ -3854,6 +3855,12 @@ function planView(log) {
   const i = sections.indexOf(cur);
   const prev = sections[i - 1];
   const next = sections[i + 1];
+  if (NATIVE_BRIEF[cur.key]) {
+    return `<div class="page-fill brief-split">
+    ${briefNavHTML(sections, cur)}
+    <div class="brief-pane native" id="brief-pane"><div class="brief-native" id="brief-native"></div></div>
+  </div>`;
+  }
   return `<div class="page-fill brief-split">
     ${briefNavHTML(sections, cur)}
     <div class="brief-pane" id="brief-pane">
@@ -3865,6 +3872,94 @@ function planView(log) {
     </div>
   </div>`;
 }
+
+/* Brief sections drawn natively (SwiftUI) over the pane. Each is described
+   here as groups of rows; the native form sends every edit back as a path and
+   value, saved into the sortie like the web fields were. */
+const NATIVE_BRIEF = {
+  aircraft: log => {
+    const a = log.aircraftInfo;
+    return [
+      { title: 'Aircraft', rows: [
+        { kind: 'text', path: 'aircraft', label: 'Tail No.', placeholder: 'N123CP', caps: 'characters', value: log.aircraft },
+        { kind: 'text', path: 'callsign', label: 'Call Sign', placeholder: 'CAP1234', caps: 'characters', value: log.callsign },
+        { kind: 'text', path: 'aircraftInfo.type', label: 'Type', placeholder: 'C182T', caps: 'characters', value: a.type },
+        { kind: 'text', path: 'aircraftInfo.tas', label: 'TAS', placeholder: '110', keyboard: 'number', unit: 'kt', value: a.tas },
+        { kind: 'text', path: 'aircraftInfo.color', label: 'Color / Description', placeholder: 'White, blue stripe', caps: 'sentences', value: a.color },
+        { kind: 'text', path: 'aircraftInfo.fuelHours', label: 'Fuel', placeholder: '4.5', keyboard: 'decimal', unit: 'hours', value: a.fuelHours },
+        { kind: 'text', path: 'aircraftInfo.homeBase', label: 'Home Base', placeholder: 'KBED', caps: 'characters', value: a.homeBase },
+        { kind: 'choice', path: 'aircraftInfo.owner', label: 'Owner', options: AIRCRAFT_OWNERS.map(o => ({ key: o, label: o })), value: a.owner }
+      ] },
+      { title: 'Aircraft & aircrew equipment', footer: 'Tick what is on board, as on the CAPF 104.', rows: [
+        { kind: 'chips', path: 'aircraftInfo.equipment', label: '', options: AIRCRAFT_EQUIPMENT.map(([key, label]) => ({ key, label })), values: a.equipment },
+        { kind: 'text', path: 'aircraftInfo.equipmentOther', label: 'Other equipment', placeholder: 'None', caps: 'sentences', value: a.equipmentOther }
+      ] }
+    ];
+  }
+};
+
+let nativeBriefOn = false;
+let briefObserver = null;
+
+function showNativeBrief() {
+  const el = $('#brief-native');
+  const log = activeSortie();
+  if (!el || !log) return;
+  const sections = briefSections(log);
+  const i = sections.findIndex(x => x.key === briefSectionKey);
+  const cur = sections[i];
+  if (!cur || !NATIVE_BRIEF[cur.key]) return;
+  const prev = sections[i - 1], next = sections[i + 1];
+  const r = el.getBoundingClientRect();
+  nativeBriefOn = true;
+  Native.MissionLog.briefShow({
+    x: r.left, y: r.top, width: r.width, height: r.height,
+    data: JSON.stringify({
+      dark: appDark(), key: cur.key, title: cur.title, subtitle: cur.summary || '',
+      prev: prev ? prev.key : null, prevTitle: prev ? prev.title : null,
+      next: next ? next.key : null, nextTitle: next ? next.title : null,
+      groups: NATIVE_BRIEF[cur.key](log)
+    })
+  }).then(() => { if ($('#overlay').classList.contains('show')) nativeBriefVisible(false); })
+    .catch(err => console.warn('[brief]', err));
+  if (briefObserver) briefObserver.disconnect();
+  if (window.ResizeObserver) {
+    briefObserver = new ResizeObserver(() => {
+      const box = $('#brief-native');
+      if (!box || !nativeBriefOn) return;
+      const b = box.getBoundingClientRect();
+      Native.MissionLog.briefFrame({ x: b.left, y: b.top, width: b.width, height: b.height }).catch(() => {});
+    });
+    briefObserver.observe(el);
+  }
+}
+
+function hideNativeBrief() {
+  if (!nativeBriefOn) return;
+  nativeBriefOn = false;
+  if (briefObserver) { briefObserver.disconnect(); briefObserver = null; }
+  Native.MissionLog.briefHide().catch(() => {});
+}
+
+function nativeBriefVisible(visible) {
+  if (nativeBriefOn) Native.MissionLog.briefVisible({ visible }).catch(() => {});
+}
+
+Native.MissionLog.addListener('briefAction', data => {
+  const log = activeSortie();
+  if (!log) return;
+  if (data.act === 'goto') {
+    briefSectionKey = data.key;
+    render();
+    return;
+  }
+  if (data.act === 'set' && typeof data.path === 'string') {
+    setPath(log, data.path, data.value);
+    if (/^(aircraft|callsign)$/.test(data.path)) renderStrip();
+    updateBriefNav();
+    save();
+  }
+});
 
 // While typing on Brief, the rings and the progress follow (the fields are
 // saved by the input handler first, so the sections are re-read from the log).
@@ -5552,6 +5647,7 @@ function openSheet(options) {
   document.documentElement.classList.add('sheet-open');
   nativeSketchVisible(false);
   nativeMissionsVisible(false);
+  nativeBriefVisible(false);
 }
 
 function closeSheet() {
@@ -5562,6 +5658,7 @@ function closeSheet() {
   document.documentElement.classList.remove('sheet-open');
   if (activeTab === 'sketch') nativeSketchVisible(true);
   if (activeTab === 'logbook') nativeMissionsVisible(true);
+  if (activeTab === 'plan') nativeBriefVisible(true);
   const callback = sheetOnClose;
   sheetOnClose = null;
   if (typeof callback === 'function') callback();
@@ -8700,7 +8797,8 @@ async function boot() {
     const onChange = () => {
       if (state.settings.theme !== 'auto') return;
       applyTheme();
-      if (nativeMissionsOn) showNativeMissions();   // the native list takes its colours from the page
+      if (nativeMissionsOn) showNativeMissions();   // the native screens take their colours from the page
+      if (nativeBriefOn) showNativeBrief();
     };
     query.addEventListener('change', onChange);
   }
