@@ -12,7 +12,8 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
 **Brief → Fly → Notes → Debrief → Close**.
 
 - **Missions** — the first tab, a native iPadOS list. At the top, a card for the current sortie (its
-  mission underneath) with Open sortie. Below, Open and Closed missions, newest first. Tapping a mission
+  mission underneath). Its button says where the sortie stands and opens that tab: Brief until a brief is
+  entered, Fly until the flight log has entries, Debrief until the debrief has entries, then Close. Below, Open and Closed missions, newest first. Tapping a mission
   only opens it to its air sorties; tapping a sortie, or adding one, makes it current. Swipe a sortie for
   Copy and Delete; long-press a mission for Mission details, Add sortie and Close/Reopen. A sortie row
   shows Flying, Signed or Closed. The sortie name in the header switches between the mission's sorties and stays on the same tab. The +

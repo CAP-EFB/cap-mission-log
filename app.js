@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.43.9';
+const APP_VERSION = '1.44.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3402,6 +3402,7 @@ function missionsData() {
           logged: l.entries.length + l.observations.length,
           crew: crewInOrder(l).map(m => m.name).filter(Boolean).join(', '),
           status: sortieStatus(l),
+          next: sortieStage(l).label,
           current: l.id === state.activeId && mission.id === state.activeMissionId
         }))
       };
@@ -3444,7 +3445,17 @@ function nativeMissionsVisible(visible) {
 }
 
 const MISSIONS_ACTIONS = {
-  openSortie: id => switchLog(id),
+  // into the sortie, on the tab where it stands (Brief, Fly, Debrief or Close)
+  openSortie: id => {
+    const log = state.logs.find(l => l.id === id);
+    if (!log) return;
+    state.activeMissionId = log.missionId;
+    state.activeId = log.id;
+    activeTab = sortieStage(log).tab;
+    save();
+    render();
+    window.scrollTo(0, 0);
+  },
   selectSortie: id => {
     const log = state.logs.find(l => l.id === id);
     if (!log) return;
@@ -3577,6 +3588,29 @@ function addMission(values) {
 // The one tag for "the mission or sortie the other tabs are about".
 function currentTag() {
   return '<span class="current-tag">Current</span>';
+}
+
+// Whether anything differs from a blank form: a filled text, a ticked box.
+function filledIn(value, blank) {
+  if (value && typeof value === 'object') {
+    return Object.keys(value).some(key => filledIn(value[key], blank && typeof blank === 'object' ? blank[key] : undefined));
+  }
+  if (typeof value === 'string') return value.trim() !== '' && value !== blank;
+  if (typeof value === 'boolean') return value !== (blank === true);
+  return false;
+}
+
+// Where a sortie stands, and the tab that picks it up: Brief until a brief is
+// entered, Fly until the flight log has entries, Debrief until the debrief
+// has entries, then Close.
+function sortieStage(log) {
+  const sar = log.sar || {};
+  const debriefed = filledIn(log.debrief, blankDebrief()) || filledIn(sar.actual, blankSarColumn()) ||
+    ['effectiveness', 'effectivenessScore', 'visibility', 'visibilityScore', 'comments'].some(key => filledIn(sar[key], ''));
+  if (debriefed) return { label: 'Close', tab: 'sign' };
+  if (log.entries.length || log.observations.length) return { label: 'Debrief', tab: 'debrief' };
+  if (filledIn(log.brief, blankBrief()) || filledIn(log.objectives, '')) return { label: 'Fly', tab: 'fly' };
+  return { label: 'Brief', tab: 'plan' };
 }
 
 // Closed, Signed or Flying: what a sortie row says about the sortie.

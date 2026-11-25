@@ -1133,7 +1133,7 @@ final class NativeForm: UIViewController, UITextFieldDelegate {
 
 struct MissionsData: Decodable {
     struct Sortie: Decodable, Identifiable, Hashable {
-        let id, label, type, aircraft, times, crew, status: String
+        let id, label, type, aircraft, times, crew, status, next: String
         let logged: Int
         let current: Bool
     }
@@ -1325,8 +1325,9 @@ struct MissionsScreen: View {
                                 .font(.subheadline).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
                         }
                         Spacer(minLength: 8)
+                        // where the sortie stands: Brief, Fly, Debrief or Close
                         Button { model.send("openSortie", s.id) } label: {
-                            HStack(spacing: 6) { Text("Open"); Image(systemName: "arrow.right") }
+                            HStack(spacing: 6) { Image(systemName: stageIcon(s.next)); Text(s.next) }
                                 .font(.headline).foregroundStyle(c.navy)
                                 .padding(.horizontal, 18).padding(.vertical, 10)
                                 .background(.white, in: Capsule())
@@ -1356,6 +1357,15 @@ struct MissionsScreen: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .shadow(color: c.navy.opacity(0.25), radius: 14, y: 6)
+        }
+    }
+
+    private func stageIcon(_ stage: String) -> String {
+        switch stage {
+        case "Fly": return "airplane"
+        case "Debrief": return "checkmark.circle"
+        case "Close": return "lock"
+        default: return "list.bullet.clipboard"
         }
     }
 
