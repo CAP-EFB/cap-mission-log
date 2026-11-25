@@ -127,7 +127,8 @@ struct RootView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(headerBackground.ignoresSafeArea(edges: .top))
+        // decoration only: the texture is taller than the bar, and a clipped view still takes taps
+        .background(headerBackground.allowsHitTesting(false).ignoresSafeArea(edges: .top))
         // no hard line under the bar: it fades into the page
         .overlay(alignment: .bottom) {
             LinearGradient(colors: [chrome, chrome.opacity(0)], startPoint: .top, endPoint: .bottom)

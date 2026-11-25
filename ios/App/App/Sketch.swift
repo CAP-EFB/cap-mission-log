@@ -129,60 +129,22 @@ struct SketchScreen: View {
     var body: some View {
         if let log = app.activeSortie {
             let p = model.page(log)
-            SketchHost(log: log, page: p.page, model: model)
+            // the controls are UIKit buttons inside the canvas's own view: SwiftUI buttons laid
+            // over the PencilKit canvas receive the touch on the iPad but never fire
+            SketchHost(log: log, page: p.page, model: model, controls: SketchControls(
+                background: Util.str(p.page["bg"]), index: p.index, count: p.count,
+                setBackground: { setBackground($0, log: log, page: p) },
+                undo: { SketchPad.shared.undo() }, redo: { SketchPad.shared.redo() }, clear: { clearPage(log, p) },
+                previous: { go(log, p.index - 1) }, next: { go(log, p.index + 1) },
+                add: { addPage(log, p) }, delete: { confirmDelete = true }))
                 .id(Util.str(p.page["id"]) + Util.str(p.page["bg"]))
                 .ignoresSafeArea(edges: .bottom)
-                // the controls float over the page, clear of the ink
-                .overlay(alignment: .top) {
-                    HStack(alignment: .top, spacing: 10) {
-                        Menu {
-                            Picker("Background", selection: Binding(get: { Util.str(p.page["bg"]) }, set: { setBackground($0, log: log, page: p) })) {
-                                ForEach(Sketches.backgrounds, id: \.0) { Text($0.1).tag($0.0) }
-                            }
-                        } label: {
-                            Label(Sketches.backgrounds.first { $0.0 == Util.str(p.page["bg"]) }?.1 ?? "Background", systemImage: "square.3.layers.3d")
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 14).frame(height: 44)
-                                .glass(in: Capsule(), interactive: true)
-                        }
-                        Spacer(minLength: 8)
-                        HStack(spacing: 2) {
-                            tool("arrow.uturn.backward", "Undo") { SketchPad.shared.undo() }
-                            tool("arrow.uturn.forward", "Redo") { SketchPad.shared.redo() }
-                            tool("trash", "Clear page") { clearPage(log, p) }
-                        }
-                        .padding(.horizontal, 4)
-                        .glass(in: Capsule())
-                        HStack(spacing: 2) {
-                            tool("chevron.left", "Previous page") { go(log, p.index - 1) }.disabled(p.index == 0)
-                            Text("\(p.index + 1) / \(p.count)").font(.subheadline.monospacedDigit().weight(.semibold)).fixedSize()
-                            tool("chevron.right", "Next page") { go(log, p.index + 1) }.disabled(p.index >= p.count - 1)
-                            tool("plus", "Add page") { addPage(log, p) }
-                            tool("minus.circle", "Delete page") { confirmDelete = true }
-                        }
-                        .padding(.horizontal, 4)
-                        .glass(in: Capsule())
-                    }
-                    // paper and charts are light: light glass with dark icons, in either mode
-                    .foregroundStyle(MissionsPalette.hex(0x17212b))
-                    .glassGroup()
-                    .environment(\.colorScheme, .light)
-                    .padding(.horizontal, 14).padding(.top, 12)
-                }
             .confirmationDialog(p.count > 1 ? "Delete page \(p.index + 1) of the sketch pad?" : "Clear the only page of the sketch pad, background and all?",
                                 isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button(p.count > 1 ? "Delete page" : "Clear page", role: .destructive) { deletePage(log, p) }
             }
             .onDisappear { SketchPad.shared.hide() }
         }
-    }
-
-    private func tool(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            Image(systemName: icon).font(.system(size: 17, weight: .semibold)).frame(width: 44, height: 44).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
     }
 
     private func setPages(_ log: Sortie, _ pages: [JSON]) { app.setLog(log.id, "sketches", pages) }
@@ -245,6 +207,7 @@ struct SketchHost: UIViewRepresentable {
     let log: Sortie
     let page: JSON
     let model: SketchModel
+    let controls: SketchControls
 
     func makeUIView(context: Context) -> UIView {
         let box = UIView()
@@ -254,11 +217,23 @@ struct SketchHost: UIViewRepresentable {
     }
 
     func updateUIView(_ box: UIView, context: Context) {
-        DispatchQueue.main.async { show(in: box) }
+        let bar = box.subviews.compactMap { $0 as? SketchControlBar }.first ?? {
+            let b = SketchControlBar(frame: box.bounds)
+            b.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            box.addSubview(b)
+            return b
+        }()
+        bar.apply(controls)
+        DispatchQueue.main.async {
+            show(in: box)
+            box.bringSubviewToFront(bar)   // over the canvas and the map
+        }
     }
 
     private func show(in box: UIView) {
-        guard box.bounds.width > 10, box.bounds.height > 10 else { return }
+        // a late update for a page that has since left the screen must not bring the canvas
+        // (and Apple's tool palette with it) back over another tab
+        guard box.window != nil, box.bounds.width > 10, box.bounds.height > 10 else { return }
         let logId = log.id
         let pageId = Util.str(page["id"])
         let bg = Util.str(page["bg"])
@@ -410,5 +385,122 @@ final class SketchMapDelegate: NSObject, MKMapViewDelegate {
             let r = MKPolylineRenderer(polyline: l); r.strokeColor = UIColor(red: 0.85, green: 0.11, blue: 0.38, alpha: 1); r.lineWidth = 3; return r
         }
         return MKOverlayRenderer(overlay: overlay)
+    }
+}
+
+// MARK: - The controls over the page
+
+/// What the sketch controls show and do.
+struct SketchControls {
+    let background: String
+    let index: Int
+    let count: Int
+    let setBackground: (String) -> Void
+    let undo: () -> Void
+    let redo: () -> Void
+    let clear: () -> Void
+    let previous: () -> Void
+    let next: () -> Void
+    let add: () -> Void
+    let delete: () -> Void
+}
+
+/// The background menu at the top left and the editing and page buttons at the top
+/// right, as UIKit glass buttons floating over the page. The bar itself lets every
+/// touch that misses a button through to the canvas.
+final class SketchControlBar: UIView {
+    private var controls: SketchControls?
+    private let background = UIButton(type: .system)
+    private let pageLabel = UILabel()
+    private var buttons: [UIButton] = []
+    private let rightStack = UIStackView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        overrideUserInterfaceStyle = .light   // paper and charts are light
+        background.configuration = Self.style(capsule: true)
+        background.showsMenuAsPrimaryAction = true
+        background.accessibilityLabel = "Background"
+        addSubview(background)
+
+        let items: [(String, String, (SketchControls) -> () -> Void)] = [
+            ("arrow.uturn.backward", "Undo", { $0.undo }), ("arrow.uturn.forward", "Redo", { $0.redo }), ("trash", "Clear page", { $0.clear }),
+            ("chevron.left", "Previous page", { $0.previous }), ("", "", { _ in {} }), ("chevron.right", "Next page", { $0.next }),
+            ("plus", "Add page", { $0.add }), ("minus.circle", "Delete page", { $0.delete })]
+        rightStack.axis = .horizontal
+        rightStack.spacing = 6
+        rightStack.alignment = .center
+        for (icon, label, pick) in items {
+            if icon.isEmpty {
+                pageLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
+                pageLabel.textColor = UIColor(red: 0.09, green: 0.13, blue: 0.17, alpha: 1)
+                pageLabel.textAlignment = .center
+                pageLabel.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+                rightStack.addArrangedSubview(pageLabel)
+                continue
+            }
+            let b = UIButton(type: .system)
+            var config = Self.style(capsule: false)
+            config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 16, weight: .semibold))
+            b.configuration = config
+            b.accessibilityLabel = label
+            b.widthAnchor.constraint(equalToConstant: 44).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 44).isActive = true
+            b.addAction(UIAction { [weak self] _ in if let c = self?.controls { pick(c)() } }, for: .touchUpInside)
+            if icon == "trash" || icon == "chevron.left" {
+                rightStack.addArrangedSubview(b)
+                rightStack.setCustomSpacing(16, after: b)
+            } else {
+                rightStack.addArrangedSubview(b)
+            }
+            buttons.append(b)
+        }
+        addSubview(rightStack)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    private static func style(capsule: Bool) -> UIButton.Configuration {
+        var c: UIButton.Configuration
+        if #available(iOS 26.0, *) { c = .glass() } else { c = .gray(); c.background.backgroundColor = UIColor.white.withAlphaComponent(0.85) }
+        c.baseForegroundColor = UIColor(red: 0.09, green: 0.13, blue: 0.17, alpha: 1)
+        c.cornerStyle = .capsule
+        if capsule {
+            c.contentInsets = NSDirectionalEdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16)
+            c.imagePadding = 8
+        }
+        return c
+    }
+
+    func apply(_ c: SketchControls) {
+        controls = c
+        var config = background.configuration ?? Self.style(capsule: true)
+        config.image = UIImage(systemName: "square.3.layers.3d", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+        var title = AttributedString(Sketches.backgrounds.first { $0.0 == c.background }?.1 ?? "Background")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        config.attributedTitle = title
+        background.configuration = config
+        background.menu = UIMenu(title: "Background", children: Sketches.backgrounds.map { key, label in
+            UIAction(title: label, state: key == c.background ? .on : .off) { [weak self] _ in self?.controls?.setBackground(key) }
+        })
+        pageLabel.text = "\(c.index + 1) / \(c.count)"
+        buttons.first { $0.accessibilityLabel == "Previous page" }?.isEnabled = c.index > 0
+        buttons.first { $0.accessibilityLabel == "Next page" }?.isEnabled = c.index < c.count - 1
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let top: CGFloat = 12, side: CGFloat = 14
+        let b = background.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        background.frame = CGRect(x: side, y: top, width: b.width, height: 44)
+        let r = rightStack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        rightStack.frame = CGRect(x: bounds.width - side - r.width, y: top, width: r.width, height: 44)
+    }
+
+    /// Only the buttons take touches; the rest of the page draws.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        background.frame.contains(point) || rightStack.frame.contains(point)
     }
 }
