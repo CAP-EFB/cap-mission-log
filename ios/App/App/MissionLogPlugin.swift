@@ -367,7 +367,8 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         DispatchQueue.main.async {
             guard let host = self.bridge?.webView else { call.reject("no web view"); return }
-            SketchPad.shared.plugin = self
+            SketchPad.shared.onChanged = { [weak self] id, drawing, ink, viewport in self?.sketchChanged(pageId: id, drawing: drawing, ink: ink, viewport: viewport) }
+            SketchPad.shared.onViewport = { [weak self] v in self?.sketchViewport(v) }
             SketchPad.shared.show(in: host, frame: frame, pageId: pageId, size: size, drawing: drawing, background: background, map: map)
             call.resolve()
         }
@@ -631,7 +632,11 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
     }
     private var map: MapView?
     static let shared = SketchPad()
-    weak var plugin: MissionLogPlugin?
+    /// A page's drawing changed: page id, PencilKit drawing (base64), its ink as
+    /// a PNG data URL, and for a map page where the screen is on the page.
+    var onChanged: ((String, String, String, [String: Any]?) -> Void)?
+    /// A map page moved: where the screen is now on the page.
+    var onViewport: (([String: Any]) -> Void)?
     private var canvas: PKCanvasView?
     private let underlay = UIImageView()
     private var toolPicker: AnyObject?   // PKToolPicker, iPadOS 14+
@@ -788,7 +793,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
     }
 
     private func reportViewport() {
-        if let v = viewport() { plugin?.sketchViewport(v) }
+        if let v = viewport() { onViewport?(v) }
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -803,7 +808,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
-    private func flush() {
+    func flush() {
         guard let work = pending else { return }
         work.cancel()
         pending = nil
@@ -829,8 +834,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
                 }
             }
             let ink = drawing.strokes.isEmpty ? "" : "data:image/png;base64," + (image.pngData()?.base64EncodedString() ?? "")
-            plugin?.sketchChanged(pageId: pageId, drawing: drawing.strokes.isEmpty ? "" : drawing.dataRepresentation().base64EncodedString(),
-                                  ink: ink, viewport: viewport())
+            onChanged?(pageId, drawing.strokes.isEmpty ? "" : drawing.dataRepresentation().base64EncodedString(), ink, viewport())
             return
         }
         // rendered in light mode, so black ink stays black in the PDF
@@ -840,7 +844,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
             }
         }
         let ink = drawing.strokes.isEmpty ? "" : "data:image/png;base64," + (image.pngData()?.base64EncodedString() ?? "")
-        plugin?.sketchChanged(pageId: pageId, drawing: drawing.strokes.isEmpty ? "" : drawing.dataRepresentation().base64EncodedString(), ink: ink)
+        onChanged?(pageId, drawing.strokes.isEmpty ? "" : drawing.dataRepresentation().base64EncodedString(), ink, nil)
     }
 }
 

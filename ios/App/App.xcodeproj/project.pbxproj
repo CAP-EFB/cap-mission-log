@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D4C0A01000000000000001A /* Sketch.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A010000000000000019 /* Sketch.swift */; };
 		4D4C0A010000000000000018 /* Services.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A010000000000000017 /* Services.swift */; };
 		4D4C0A010000000000000016 /* Fly.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A010000000000000015 /* Fly.swift */; };
 		4D4C0A010000000000000014 /* Charts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A010000000000000013 /* Charts.swift */; };
@@ -58,6 +59,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		4D4C0A010000000000000019 /* Sketch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sketch.swift; sourceTree = "<group>"; };
 		4D4C0A010000000000000017 /* Services.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Services.swift; sourceTree = "<group>"; };
 		4D4C0A010000000000000015 /* Fly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fly.swift; sourceTree = "<group>"; };
 		4D4C0A010000000000000013 /* Charts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Charts.swift; sourceTree = "<group>"; };
@@ -146,6 +148,7 @@
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				4D4C0A010000000000000001 /* MissionLogPlugin.swift */,
+				4D4C0A010000000000000019 /* Sketch.swift */,
 				4D4C0A010000000000000017 /* Services.swift */,
 				4D4C0A010000000000000015 /* Fly.swift */,
 				4D4C0A010000000000000013 /* Charts.swift */,
@@ -297,6 +300,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				4D4C0A010000000000000002 /* MissionLogPlugin.swift in Sources */,
+				4D4C0A01000000000000001A /* Sketch.swift in Sources */,
 				4D4C0A010000000000000018 /* Services.swift in Sources */,
 				4D4C0A010000000000000016 /* Fly.swift in Sources */,
 				4D4C0A010000000000000014 /* Charts.swift in Sources */,

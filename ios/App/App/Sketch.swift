@@ -1,0 +1,381 @@
+import UIKit
+import SwiftUI
+import MapKit
+import PencilKit
+
+/* The sketch pad: pages of graph paper, plain paper or a chart, drawn on
+   with PencilKit (Apple Pencil or a finger, with Apple's tool palette).
+   A chart page is a large region of the chart: the drawing pans and zooms
+   over it, and the chart under it follows. Each change keeps the drawing
+   and a picture of the page (chart and ink) for the PDF. */
+
+enum Sketches {
+    static let backgrounds: [(String, String)] = [("grid", "Grid"), ("plain", "Plain"), ("sectional", "Sectional"), ("topo", "Topo"), ("terrain", "Terrain")]
+    static let regionZoom = 12
+    static let regionSize = 12000.0
+
+    static func isChart(_ bg: String) -> Bool { ChartLayer(rawValue: bg) != nil }
+
+    /// A page on the zoomable map canvas (every page but an older fixed-size one already drawn on).
+    static func isMapPage(_ p: JSON) -> Bool {
+        let bg = Util.str(p["bg"])
+        return bg != "image" && Util.str(p["ink"]).isEmpty && Util.str(p["inkBase"]).isEmpty && (Util.str(p["pk"]).isEmpty || p["region"] is JSON)
+    }
+
+    /// Where a new map page starts: the search area fitted, else the GPS, else the last track point.
+    static func startView(_ log: Sortie, width: Double, height: Double, layer: String) -> (lat: Double, lon: Double, zoom: Double) {
+        let maxZoom = layer == "sectional" ? 12 : 14, plainZoom = layer == "sectional" ? 11.0 : 12.0
+        let corners = ["nw", "ne", "sw", "se"].compactMap { k -> (Double, Double)? in
+            guard let a = Coord.parse(log.s("sar.corners.\(k).lat"), isLat: true), let b = Coord.parse(log.s("sar.corners.\(k).lon"), isLat: false) else { return nil }
+            return (a, b)
+        }
+        if corners.count >= 2 {
+            let n = corners.map(\.0).max()!, s = corners.map(\.0).min()!, e = corners.map(\.1).max()!, w = corners.map(\.1).min()!
+            var zoom = 8
+            for z in stride(from: maxZoom, through: 8, by: -1) {
+                let dx = (Mercator.x(e, z) - Mercator.x(w, z)) * 256, dy = (Mercator.y(s, z) - Mercator.y(n, z)) * 256
+                if dx <= width * 0.72 && dy <= height * 0.72 { zoom = z; break }
+            }
+            return ((n + s) / 2, (e + w) / 2, Double(zoom))
+        }
+        if let f = LocationService.shared.last { return (f.lat, f.lon, plainZoom) }
+        if let p = log.track.last, p.count >= 3 { return (p[1], p[2], plainZoom) }
+        return (39.5, -98.35, 7)
+    }
+
+    /// The paper under a drawing: white, with the graph lines on a grid page.
+    static func paper(_ page: JSON, size: CGSize) -> UIImage {
+        UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            let bg = Util.str(page["bg"])
+            if bg == "grid" {
+                let g = ctx.cgContext
+                g.setLineWidth(1)
+                var x = 0.0
+                while x <= size.width {
+                    g.setStrokeColor(Int(x) % 125 == 0 ? UIColor(red: 0.79, green: 0.85, blue: 0.9, alpha: 1).cgColor : UIColor(red: 0.89, green: 0.93, blue: 0.96, alpha: 1).cgColor)
+                    g.move(to: CGPoint(x: x + 0.5, y: 0)); g.addLine(to: CGPoint(x: x + 0.5, y: size.height)); g.strokePath()
+                    x += 25
+                }
+                var y = 0.0
+                while y <= size.height {
+                    g.setStrokeColor(Int(y) % 125 == 0 ? UIColor(red: 0.79, green: 0.85, blue: 0.9, alpha: 1).cgColor : UIColor(red: 0.89, green: 0.93, blue: 0.96, alpha: 1).cgColor)
+                    g.move(to: CGPoint(x: 0, y: y + 0.5)); g.addLine(to: CGPoint(x: size.width, y: y + 0.5)); g.strokePath()
+                    y += 25
+                }
+            } else if (isChart(bg) || bg == "image"), let img = Photos.image(Util.str(page["bgImage"])) {
+                img.draw(in: CGRect(origin: .zero, size: size))
+            }
+            if let base = Photos.image(Util.str(page["inkBase"])) { base.draw(in: CGRect(origin: .zero, size: size)) }
+        }
+    }
+
+    static func dataURL(_ image: UIImage, jpeg: Bool) -> String {
+        if jpeg, let d = image.jpegData(compressionQuality: 0.85) { return "data:image/jpeg;base64," + d.base64EncodedString() }
+        return "data:image/png;base64," + (image.pngData()?.base64EncodedString() ?? "")
+    }
+}
+
+/// The sketch pad's state for the screen: which page, and the map under a chart page.
+final class SketchModel: ObservableObject {
+    @Published var index: [String: Int] = [:]
+    weak var map: MKMapView?
+    var region: JSON?
+
+    func page(_ log: Sortie) -> (page: JSON, index: Int, count: Int) {
+        let pages = log.list("sketches")
+        guard !pages.isEmpty else { return (Blank.sketchPage(), 0, 1) }
+        let i = min(max(index[log.id] ?? 0, 0), pages.count - 1)
+        return (pages[i], i, pages.count)
+    }
+
+    /// The chart under the drawing shows what the drawing's window shows.
+    func follow(_ v: [String: Any]) {
+        guard let map, let r = region, let s = Util.num(v["scale"]), s > 0 else { return }
+        let zb = Int(Util.num(r["zb"]) ?? 12)
+        let f = pow(2.0, Double(20 - zb))
+        let ox = Util.num(r["ox"]) ?? 0, oy = Util.num(r["oy"]) ?? 0
+        let x = Util.num(v["x"]) ?? 0, y = Util.num(v["y"]) ?? 0, w = Util.num(v["width"]) ?? 0, h = Util.num(v["height"]) ?? 0
+        let rect = MKMapRect(x: (ox + x / s) * f, y: (oy + y / s) * f, width: w / s * f, height: h / s * f)
+        map.setVisibleMapRect(rect, animated: false)
+    }
+
+    /// Where the screen is, as the page's centre and zoom (kept as page.map).
+    func center(_ v: [String: Any]) -> JSON? {
+        guard let r = region, let s = Util.num(v["scale"]), s > 0 else { return nil }
+        let zb = Int(Util.num(r["zb"]) ?? 12)
+        let cx = (Util.num(r["ox"]) ?? 0) + ((Util.num(v["x"]) ?? 0) + (Util.num(v["width"]) ?? 0) / 2) / s
+        let cy = (Util.num(r["oy"]) ?? 0) + ((Util.num(v["y"]) ?? 0) + (Util.num(v["height"]) ?? 0) / 2) / s
+        return ["lat": Mercator.lat(cy / 256, zb), "lon": Mercator.lon(cx / 256, zb), "zoom": Double(zb) + log2(s)]
+    }
+}
+
+struct SketchScreen: View {
+    @ObservedObject var app = AppState.shared
+    @StateObject private var model = SketchModel()
+    let dark: Bool
+    @State private var confirmDelete = false
+    private var c: MissionsPalette { .of(dark) }
+
+    var body: some View {
+        if let log = app.activeSortie {
+            let p = model.page(log)
+            VStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        Picker("Background", selection: Binding(get: { Util.str(p.page["bg"]) }, set: { setBackground($0, log: log, page: p) })) {
+                            ForEach(Sketches.backgrounds, id: \.0) { Text($0.1).tag($0.0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .fixedSize()
+                        Spacer(minLength: 12)
+                        tool("arrow.uturn.backward") { SketchPad.shared.undo() }
+                        tool("arrow.uturn.forward") { SketchPad.shared.redo() }
+                        tool("trash") { clearPage(log, p) }
+                        Divider().frame(height: 26)
+                        tool("chevron.left") { go(log, p.index - 1) }.disabled(p.index == 0)
+                        Text("\(p.index + 1) / \(p.count)").font(.subheadline.monospacedDigit()).foregroundStyle(c.text)
+                        tool("chevron.right") { go(log, p.index + 1) }.disabled(p.index >= p.count - 1)
+                        tool("plus") { addPage(log, p) }
+                        tool("minus.circle") { confirmDelete = true }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                }
+                .background(c.card)
+                SketchHost(log: log, page: p.page, model: model)
+                    .id(Util.str(p.page["id"]) + Util.str(p.page["bg"]))
+            }
+            .confirmationDialog(p.count > 1 ? "Delete page \(p.index + 1) of the sketch pad?" : "Clear the only page of the sketch pad, background and all?",
+                                isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button(p.count > 1 ? "Delete page" : "Clear page", role: .destructive) { deletePage(log, p) }
+            }
+            .onDisappear { SketchPad.shared.hide() }
+        }
+    }
+
+    private func tool(_ icon: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 26, height: 26) }
+            .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.small)
+    }
+
+    private func setPages(_ log: Sortie, _ pages: [JSON]) { app.setLog(log.id, "sketches", pages) }
+
+    private func go(_ log: Sortie, _ i: Int) {
+        SketchPad.shared.flush()
+        model.index[log.id] = i
+    }
+
+    private func addPage(_ log: Sortie, _ p: (page: JSON, index: Int, count: Int)) {
+        SketchPad.shared.flush()
+        let bg = Util.str(p.page["bg"]) == "image" ? "grid" : Util.str(p.page["bg"])
+        var fresh = Blank.sketchPage(bg)
+        if Sketches.isMapPage(p.page), let m = p.page["map"] as? JSON { fresh["map"] = m }   // the same map, where it is now
+        let pages = (app.activeSortie?.list("sketches") ?? []) + [fresh]
+        setPages(log, pages)
+        model.index[log.id] = pages.count - 1
+        Toaster.shared.show("Page \(pages.count) added")
+    }
+
+    private func deletePage(_ log: Sortie, _ p: (page: JSON, index: Int, count: Int)) {
+        SketchPad.shared.hide()
+        var pages = log.list("sketches")
+        if pages.count > 1 { pages.remove(at: p.index); model.index[log.id] = max(0, p.index - 1) }
+        else { pages = [Blank.sketchPage()] }
+        setPages(log, pages)
+    }
+
+    private func clearPage(_ log: Sortie, _ p: (page: JSON, index: Int, count: Int)) {
+        SketchPad.shared.clear()
+        app.setLog(log.id, "sketches.\(p.index).pk", "")
+        app.setLog(log.id, "sketches.\(p.index).strokes", [Any]())
+        app.setLog(log.id, "sketches.\(p.index).inkBase", "")
+        app.setLog(log.id, "sketches.\(p.index).ink", "")
+    }
+
+    private func setBackground(_ bg: String, log: Sortie, page p: (page: JSON, index: Int, count: Int)) {
+        guard Util.str(p.page["bg"]) != bg else { return }
+        SketchPad.shared.flush()
+        let path = "sketches.\(p.index)."
+        if Sketches.isMapPage(p.page) {
+            app.setLog(log.id, path + "bg", bg)
+            app.setLog(log.id, path + "image", "")
+        } else if !Sketches.isChart(bg) && Util.str(p.page["bg"]) != "image" {
+            app.setLog(log.id, path + "bg", bg)
+            app.setLog(log.id, path + "bgImage", "")
+            app.setLog(log.id, path + "map", NSNull())
+        } else {
+            // drawn before backgrounds could change under a drawing: a new page for the chart
+            let pages = log.list("sketches") + [Blank.sketchPage(bg)]
+            setPages(log, pages)
+            model.index[log.id] = pages.count - 1
+            Toaster.shared.show("This page was drawn before backgrounds could change under a drawing · started page \(pages.count) for the \(ChartLayer(rawValue: bg)?.label.lowercased() ?? bg)")
+        }
+    }
+}
+
+/// The page on screen: the chart (for a map page) with PencilKit over it.
+struct SketchHost: UIViewRepresentable {
+    let log: Sortie
+    let page: JSON
+    let model: SketchModel
+
+    func makeUIView(context: Context) -> UIView {
+        let box = UIView()
+        box.backgroundColor = UIColor(red: 0.91, green: 0.93, blue: 0.95, alpha: 1)
+        box.clipsToBounds = true
+        return box
+    }
+
+    func updateUIView(_ box: UIView, context: Context) {
+        DispatchQueue.main.async { show(in: box) }
+    }
+
+    private func show(in box: UIView) {
+        guard box.bounds.width > 10, box.bounds.height > 10 else { return }
+        let logId = log.id
+        let pageId = Util.str(page["id"])
+        let bg = Util.str(page["bg"])
+        let app = AppState.shared
+        let pageIndex = { app.logs.first { $0.id == logId }?.list("sketches").firstIndex { Util.str($0["id"]) == pageId } }
+
+        if Sketches.isMapPage(page) {
+            // the region of the chart this page draws on, made once where it starts
+            var region = page["region"] as? JSON
+            let start = (page["map"] as? JSON).flatMap { m -> (Double, Double, Double)? in
+                guard let a = Util.num(m["lat"]), let b = Util.num(m["lon"]), let z = Util.num(m["zoom"]) else { return nil }
+                return (a, b, z)
+            } ?? Sketches.startView(log, width: Double(box.bounds.width), height: Double(box.bounds.height), layer: bg)
+            if region == nil {
+                let cx = Mercator.x(start.1, Sketches.regionZoom) * 256, cy = Mercator.y(start.0, Sketches.regionZoom) * 256
+                region = ["zb": Sketches.regionZoom, "ox": (cx - Sketches.regionSize / 2).rounded(), "oy": (cy - Sketches.regionSize / 2).rounded(),
+                          "w": Sketches.regionSize, "h": Sketches.regionSize]
+                if let i = pageIndex() {
+                    app.setLog(logId, "sketches.\(i).region", region!)
+                    if page["map"] is NSNull || page["map"] == nil { app.setLog(logId, "sketches.\(i).map", ["lat": start.0, "lon": start.1, "zoom": start.2]) }
+                }
+            }
+            model.region = region
+            let r = region!
+            let zb = Int(Util.num(r["zb"]) ?? 12)
+            let w = Util.num(r["w"]) ?? Sketches.regionSize, h = Util.num(r["h"]) ?? Sketches.regionSize
+
+            let map: MKMapView
+            if let existing = box.subviews.compactMap({ $0 as? MKMapView }).first { map = existing }
+            else {
+                map = MKMapView(frame: box.bounds)
+                map.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                map.isUserInteractionEnabled = false
+                map.pointOfInterestFilter = .excludingAll
+                if let layer = ChartLayer(rawValue: bg) { map.addOverlay(ChartOverlay(layer), level: .aboveLabels) }
+                else { map.addOverlay(PlainOverlay(grid: bg == "grid"), level: .aboveLabels) }
+                map.addOverlay(CapGridOverlay(), level: .aboveLabels)
+                map.delegate = SketchMapDelegate.shared
+                for corner in [FlyMap.corners(log)] where corner.count == 4 {
+                    map.addOverlay(MKPolygon(coordinates: corner, count: 4), level: .aboveLabels)
+                }
+                // lines drawn on this page in the browser stay under the ink
+                for stroke in page["strokes"] as? [JSON] ?? [] {
+                    let pts = ((stroke["p"] as? [[Any]]) ?? []).compactMap { q -> CLLocationCoordinate2D? in
+                        guard q.count >= 2, let a = Util.num(q[0]), let b = Util.num(q[1]) else { return nil }
+                        return .init(latitude: a, longitude: b)
+                    }
+                    if pts.count > 1 { map.addOverlay(MKPolyline(coordinates: pts, count: pts.count), level: .aboveLabels) }
+                }
+                box.insertSubview(map, at: 0)
+            }
+            model.map = map
+            let minScale = max(pow(2, Double(7 - zb)), Double(box.bounds.width) / w, Double(box.bounds.height) / h)
+            let zoom = max(start.2, Double(zb) + log2(minScale))
+            let s = pow(2, zoom - Double(zb))
+            let cx = Mercator.x(start.1, zb) * 256, cy = Mercator.y(start.0, zb) * 256
+            let ox = Util.num(r["ox"]) ?? 0, oy = Util.num(r["oy"]) ?? 0
+            let view = SketchPad.MapView(scale: CGFloat(s), offset: CGPoint(x: (cx - ox) * s - Double(box.bounds.width) / 2, y: (cy - oy) * s - Double(box.bounds.height) / 2),
+                                         minScale: CGFloat(minScale), maxScale: CGFloat(pow(2, Double(15 - zb))))
+            SketchPad.shared.onViewport = { v in model.follow(v) }
+            SketchPad.shared.onChanged = { id, drawing, ink, viewport in
+                guard let i = pageIndex(), id == pageId else { return }
+                app.setLog(logId, "sketches.\(i).pk", drawing)
+                if let v = viewport {
+                    model.follow(v)
+                    if let at = model.center(v) { app.setLog(logId, "sketches.\(i).map", at) }
+                }
+                // the page's picture for the PDF: the chart on screen with the ink, cut to the page's shape
+                let screen = UIGraphicsImageRenderer(bounds: map.bounds).image { _ in
+                    map.drawHierarchy(in: map.bounds, afterScreenUpdates: false)
+                    Photos.image(ink)?.draw(in: map.bounds)
+                }
+                let pw = Util.num(page["w"]) ?? 1000, ph = Util.num(page["h"]) ?? 1250
+                let out = UIGraphicsImageRenderer(size: CGSize(width: pw, height: ph)).image { _ in
+                    let scale = max(pw / Double(map.bounds.width), ph / Double(map.bounds.height))
+                    let sw = Double(map.bounds.width) * scale, sh = Double(map.bounds.height) * scale
+                    screen.draw(in: CGRect(x: (pw - sw) / 2, y: (ph - sh) / 2, width: sw, height: sh))
+                }
+                app.setLog(logId, "sketches.\(i).image", Sketches.dataURL(out, jpeg: true))
+            }
+            SketchPad.shared.show(in: box, frame: box.bounds, pageId: pageId, size: CGSize(width: w, height: h),
+                                  drawing: Util.str(page["pk"]), background: "", map: view)
+        } else {
+            // a paper page (or one drawn before 1.33.0): the paper under the drawing
+            box.subviews.compactMap { $0 as? MKMapView }.forEach { $0.removeFromSuperview() }
+            let size = CGSize(width: Util.num(page["w"]) ?? 1000, height: Util.num(page["h"]) ?? 1250)
+            let paper = Sketches.paper(page, size: size)
+            SketchPad.shared.onViewport = nil
+            SketchPad.shared.onChanged = { id, drawing, ink, _ in
+                guard let i = pageIndex(), id == pageId else { return }
+                app.setLog(logId, "sketches.\(i).pk", drawing)
+                let base = Photos.image(Util.str(page["inkBase"]))
+                let mine = Photos.image(ink)
+                let inkImage = base == nil && mine == nil ? nil : UIGraphicsImageRenderer(size: size).image { _ in
+                    base?.draw(in: CGRect(origin: .zero, size: size)); mine?.draw(in: CGRect(origin: .zero, size: size))
+                }
+                app.setLog(logId, "sketches.\(i).ink", inkImage.map { Sketches.dataURL($0, jpeg: false) } ?? "")
+                let flat = UIGraphicsImageRenderer(size: size).image { _ in
+                    paper.draw(in: CGRect(origin: .zero, size: size)); mine?.draw(in: CGRect(origin: .zero, size: size))
+                }
+                let printable = inkImage != nil || Sketches.isChart(Util.str(page["bg"])) || Util.str(page["bg"]) == "image"
+                app.setLog(logId, "sketches.\(i).image", printable ? Sketches.dataURL(flat, jpeg: true) : "")
+            }
+            SketchPad.shared.show(in: box, frame: box.bounds, pageId: pageId, size: size,
+                                  drawing: Util.str(page["pk"]), background: Sketches.dataURL(paper, jpeg: true), map: nil)
+        }
+    }
+}
+
+/// Graph paper or plain white under a map page with no chart.
+final class PlainOverlay: MKTileOverlay {
+    let grid: Bool
+    init(grid: Bool) {
+        self.grid = grid
+        super.init(urlTemplate: nil)
+        canReplaceMapContent = true
+    }
+    override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
+        let size = CGSize(width: 256, height: 256)
+        let img = UIGraphicsImageRenderer(size: size).image { ctx in
+            UIColor.white.setFill(); ctx.fill(CGRect(origin: .zero, size: size))
+            guard grid else { return }
+            let g = ctx.cgContext
+            g.setLineWidth(1)
+            for i in stride(from: 0, through: 256, by: 32) {
+                g.setStrokeColor((i % 128 == 0 ? UIColor(red: 0.79, green: 0.85, blue: 0.9, alpha: 1) : UIColor(red: 0.89, green: 0.93, blue: 0.96, alpha: 1)).cgColor)
+                g.move(to: CGPoint(x: CGFloat(i) + 0.5, y: 0)); g.addLine(to: CGPoint(x: CGFloat(i) + 0.5, y: 256)); g.strokePath()
+                g.move(to: CGPoint(x: 0, y: CGFloat(i) + 0.5)); g.addLine(to: CGPoint(x: 256, y: CGFloat(i) + 0.5)); g.strokePath()
+            }
+        }
+        result(img.pngData(), nil)
+    }
+}
+
+final class SketchMapDelegate: NSObject, MKMapViewDelegate {
+    static let shared = SketchMapDelegate()
+    func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+        if let t = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: t) }
+        if let p = overlay as? MKPolygon {
+            let r = MKPolygonRenderer(polygon: p); r.strokeColor = .systemPink; r.lineWidth = 2.5; return r
+        }
+        if let l = overlay as? MKPolyline {
+            let r = MKPolylineRenderer(polyline: l); r.strokeColor = UIColor(red: 0.85, green: 0.11, blue: 0.38, alpha: 1); r.lineWidth = 3; return r
+        }
+        return MKOverlayRenderer(overlay: overlay)
+    }
+}

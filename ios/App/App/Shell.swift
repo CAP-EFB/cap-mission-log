@@ -159,6 +159,8 @@ struct RootView: View {
             NotesScreen(dark: isDark)
         case .fly:
             FlyScreen(dark: isDark)
+        case .sketch:
+            SketchScreen(dark: isDark)
         default:
             Pending(title: tab.title, c: c)
         }
