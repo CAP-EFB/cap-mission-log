@@ -55,7 +55,7 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
+            header.zIndex(1)   // its fade lies over the page
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             tabBar
@@ -123,7 +123,26 @@ struct RootView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
-        .background(LinearGradient(colors: [chrome, MissionsPalette.hex(0x152330)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+        .background(headerBackground.ignoresSafeArea(edges: .top))
+        // no hard line under the bar: it fades into the page
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [chrome, chrome.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: 18).opacity(0.75).offset(y: 18).allowsHitTesting(false)
+        }
+    }
+
+    /// Navy with a faint chart texture (contours, a river, a graticule) that thins out towards the bottom edge.
+    private var headerBackground: some View {
+        ZStack(alignment: .topLeading) {
+            chrome
+            GeometryReader { _ in   // takes the header's size; the texture is cut to it
+                Image("HeaderMap").resizable(resizingMode: .tile).frame(height: 160)
+            }
+            LinearGradient(stops: [.init(color: chrome.opacity(0), location: 0.35), .init(color: chrome, location: 1)],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 
     /// Position, CAP grid and fix quality, once the sortie has its first checkpoint; REC while recording.
