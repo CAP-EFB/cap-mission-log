@@ -188,7 +188,23 @@ struct NotesTextView: UIViewRepresentable {
         let editor: NotesEditor
         init(_ editor: NotesEditor) { self.editor = editor }
 
-        func textViewDidChange(_ tv: UITextView) { editor.changed(tv.text) }
+        func textViewDidChange(_ tv: UITextView) {
+            tapAt = nil   // typing ends the tap's correction
+            editor.changed(tv.text)
+        }
+
+        private var tapAt: (point: CGPoint, at: Date)?
+
+        func textViewDidChangeSelection(_ tv: UITextView) { place(tv) }
+
+        /// Puts a caret the text view has just set at the tapped character, within a moment of the tap.
+        private func place(_ tv: UITextView) {
+            guard let tap = tapAt else { return }
+            guard Date().timeIntervalSince(tap.at) < 0.35 else { tapAt = nil; return }
+            guard tv.isFirstResponder, tv.selectedRange.length == 0, let at = tv.closestPosition(to: tap.point),
+                  tv.offset(from: tv.beginningOfDocument, to: at) != tv.selectedRange.location else { return }
+            tv.selectedTextRange = tv.textRange(from: at, to: at)
+        }
 
         // the blank lines added by a tap below the text go when you leave
         func textViewDidEndEditing(_ tv: UITextView) {
@@ -203,12 +219,12 @@ struct NotesTextView: UIViewRepresentable {
             let y = point.y
             let used = tv.layoutManager.usedRect(for: tv.textContainer).maxY + tv.textContainerInset.top
             guard y > used, let font = tv.font else {
-                // in the text: the cursor goes exactly where the tap was, not to the nearest word
-                // edge as a text view puts it (after the text view's own tap has been handled)
-                DispatchQueue.main.async {
-                    guard tv.isFirstResponder, tv.selectedRange.length == 0, let at = tv.closestPosition(to: point) else { return }
-                    tv.selectedTextRange = tv.textRange(from: at, to: at)
-                }
+                // in the text: the cursor goes exactly where the tap was, not to the nearest word edge
+                // as a text view puts it. The text view places its cursor in the same moment as this
+                // tap ends (before or after it), so the correction is made both here and when the
+                // selection changes, and the screen never shows the word edge.
+                tapAt = (point, Date())
+                place(tv)
                 return
             }
             let lines = Int(((y - used) / font.lineHeight).rounded(.down))
