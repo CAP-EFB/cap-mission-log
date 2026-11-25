@@ -932,18 +932,22 @@ struct MissionsScreen: View {
     private var closed: [MissionsData.Mission] { model.data.missions.filter { $0.closed } }
     private var current: MissionsData.Mission? { model.data.missions.first { $0.current } }
 
+    /// The new one dealt in from the right over the old, which shrinks back and fades.
+    static let swap = AnyTransition.asymmetric(
+        insertion: .move(edge: .trailing).combined(with: .opacity),
+        removal: .scale(scale: 0.88, anchor: .center).combined(with: .opacity))
+
     var body: some View {
         VStack(spacing: 0) {
             // the current mission stays put; the missions scroll under it
             if let m = current {
                 // the card for the newly current sortie is dealt in from the right over the old one,
                 // which shrinks back and fades
+                // another mission: the whole card swaps over (another sortie of it: just its row, inside)
                 ZStack {
                     hero(m)
-                        .id(MissionsModel.currentKey(model.data))
-                        .transition(.asymmetric(
-                            insertion: .move(edge: .trailing).combined(with: .opacity),
-                            removal: .scale(scale: 0.88, anchor: .center).combined(with: .opacity)))
+                        .id(m.id)
+                        .transition(Self.swap)
                 }
                 .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 6)
                 .zIndex(1)
@@ -1066,6 +1070,7 @@ struct MissionsScreen: View {
                     if !m.hobbs.isEmpty { chip(m.hobbs + " Hobbs", "clock") }
                 }
                 if let s = sortie {
+                    ZStack {   // the old and new rows overlap while they swap
                     HStack(spacing: 12) {
                         statusIcon(s.status, size: 40, onDark: true)
                         VStack(alignment: .leading, spacing: 2) {
@@ -1085,6 +1090,10 @@ struct MissionsScreen: View {
                     }
                     .padding(12)
                     .background(.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    // another sortie of the same mission: only this row swaps over
+                    .id(s.id)
+                    .transition(Self.swap)
+                    }
                 } else if !m.closed {
                     Button { model.send("addSortie", m.id) } label: {
                         Label("Add the first sortie", systemImage: "plus")
