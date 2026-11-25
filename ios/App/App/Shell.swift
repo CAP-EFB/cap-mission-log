@@ -38,6 +38,7 @@ extension AppState {
 
 struct RootView: View {
     @ObservedObject var app = AppState.shared
+    @ObservedObject var gps = LocationService.shared
     @Environment(\.colorScheme) private var scheme
     @State private var tab: AppTab = .missions
     @State private var showSorties = false
@@ -73,9 +74,9 @@ struct RootView: View {
     private var header: some View {
         let mission = app.activeMission
         let log = app.activeSortie
-        return HStack(spacing: 14) {
+        return HStack(spacing: 12) {
             Button { tab = .missions } label: {
-                Image("Logo").resizable().scaledToFit().frame(height: 40)
+                Image("Logo").resizable().scaledToFit().frame(height: 34)
             }
             .accessibilityLabel("All missions")
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30)
@@ -83,7 +84,7 @@ struct RootView: View {
                 HStack(spacing: 10) {
                     Button { if mission != nil { Forms.missionDetails(nil) } else { Forms.addMission() } } label: {
                         if let mission {
-                            Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white)
+                            Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white).lineLimit(1).fixedSize()
                         } else {
                             Label(app.missions.isEmpty ? "Start Here" : "Add a mission", systemImage: "plus.circle.fill")
                                 .font(.headline).foregroundStyle(.white)
@@ -92,7 +93,7 @@ struct RootView: View {
                     if let log {
                         Button { showSorties = true } label: {
                             HStack(spacing: 4) {
-                                Text(app.label(log)).font(.headline)
+                                Text(app.label(log)).font(.headline).lineLimit(1).fixedSize()
                                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
                             }
                             .foregroundStyle(.white.opacity(0.9))
@@ -108,9 +109,12 @@ struct RootView: View {
                 }
             }
             Spacer(minLength: 8)
+            if let log, !log.entries.isEmpty { gpsChip(log) }
             HStack(spacing: 6) {
                 Circle().fill(app.saveStatus.hasPrefix("Save trouble") ? Color.red : Color.green).frame(width: 7, height: 7)
-                Text(app.saveStatus).font(.caption2).foregroundStyle(.white.opacity(0.6))
+                if log == nil || log!.entries.isEmpty {   // with the GPS chip up, the dot alone
+                    Text(app.saveStatus).font(.caption2).foregroundStyle(.white.opacity(0.6))
+                }
             }
             Button { Actions.print() } label: { Image(systemName: "printer").font(.title3) }
                 .foregroundStyle(.white).accessibilityLabel("Print or save PDF")
@@ -120,6 +124,29 @@ struct RootView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
         .background(LinearGradient(colors: [chrome, MissionsPalette.hex(0x152330)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .top))
+    }
+
+    /// Position, CAP grid and fix quality, once the sortie has its first checkpoint; REC while recording.
+    private func gpsChip(_ log: Sortie) -> some View {
+        let st = gps.status
+        let level: Color = st.level == "ok" ? .green : st.level == "warn" ? .orange : st.level == "bad" ? .red : .gray
+        return HStack(spacing: 8) {
+            if let f = gps.fresh {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(Coord.format(f.lat, isLat: true) + "  " + Coord.format(f.lon, isLat: false))
+                        .font(.caption.monospacedDigit().weight(.semibold)).lineLimit(1).fixedSize()
+                    let grid = CapGrid.name(f.lat, f.lon)
+                    if !grid.isEmpty { Text(grid).font(.caption2).opacity(0.75).lineLimit(1).fixedSize() }
+                }
+            }
+            HStack(spacing: 4) { Circle().fill(level).frame(width: 7, height: 7); Text(st.text).font(.caption.weight(.semibold)).lineLimit(1).fixedSize() }
+            if TrackRecorder.shared.activeSortieId == log.id {
+                Text("REC").font(.caption2.weight(.heavy)).lineLimit(1).fixedSize().padding(.horizontal, 5).padding(.vertical, 1).background(Capsule().fill(Color.red))
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .background(Capsule().fill(.white.opacity(0.1)))
     }
 
     private var sortiePicker: some View {

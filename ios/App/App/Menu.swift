@@ -330,6 +330,7 @@ final class OfflineMaps: ObservableObject {
         for z in layer.saveZooms { for (x, y) in area.tiles(z) { tiles.append((z, x, y)) } }
         stop = false
         job = (layer, 0, tiles.count)
+        if layer != .sectional { Aviation.save(area) }   // the airspace, airports and navaids drawn over it
         let id = log.id
         DispatchQueue.global(qos: .userInitiated).async {
             var bytes = 0, missing = 0

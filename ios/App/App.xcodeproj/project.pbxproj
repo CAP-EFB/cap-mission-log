@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D4C0A01000000000000F006 /* Aviation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F005 /* Aviation.swift */; };
 		4D4C0A01000000000000F004 /* Pdf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F003 /* Pdf.swift */; };
 		4D4C0A01000000000000F002 /* capf104.pdf in Resources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F001 /* capf104.pdf */; };
 		4D4C0A01000000000000001E /* Menu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000001D /* Menu.swift */; };
@@ -63,6 +64,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		4D4C0A01000000000000F005 /* Aviation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Aviation.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F003 /* Pdf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Pdf.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F001 /* capf104.pdf */ = {isa = PBXFileReference; lastKnownFileType = image.pdf; path = capf104.pdf; sourceTree = "<group>"; };
 		4D4C0A01000000000000001D /* Menu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Menu.swift; sourceTree = "<group>"; };
@@ -156,6 +158,7 @@
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
 				4D4C0A010000000000000001 /* MissionLogPlugin.swift */,
+				4D4C0A01000000000000F005 /* Aviation.swift */,
 				4D4C0A01000000000000F003 /* Pdf.swift */,
 				4D4C0A01000000000000F001 /* capf104.pdf */,
 				4D4C0A01000000000000001D /* Menu.swift */,
@@ -313,6 +316,7 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
 				4D4C0A010000000000000002 /* MissionLogPlugin.swift in Sources */,
+				4D4C0A01000000000000F006 /* Aviation.swift in Sources */,
 				4D4C0A01000000000000F004 /* Pdf.swift in Sources */,
 				4D4C0A01000000000000001E /* Menu.swift in Sources */,
 				4D4C0A01000000000000001C /* Files.swift in Sources */,

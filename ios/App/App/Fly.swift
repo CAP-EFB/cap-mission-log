@@ -293,14 +293,16 @@ struct FlyMap: UIViewRepresentable {
         if c.layer != layer {
             c.layer = layer
             map.overlays.filter { $0 is ChartOverlay || $0 is CapGridOverlay }.forEach { map.removeOverlay($0) }
+            c.aviation?.clear()
+            if layer != .sectional { DispatchQueue.main.async { c.mapView(map, regionDidChangeAnimated: false) } }
             map.insertOverlay(ChartOverlay(layer), at: 0, level: .aboveLabels)
             map.addOverlay(CapGridOverlay(), level: .aboveLabels)
         }
         let key = FlyMap.drawingKey(log)
         if c.drawn != key {
             c.drawn = key
-            map.overlays.filter { !($0 is ChartOverlay || $0 is CapGridOverlay) }.forEach { map.removeOverlay($0) }
-            map.removeAnnotations(map.annotations.filter { !($0 is MKUserLocation) })
+            map.overlays.filter { !($0 is ChartOverlay || $0 is CapGridOverlay || $0 is AirspaceShape) }.forEach { map.removeOverlay($0) }
+            map.removeAnnotations(map.annotations.filter { !($0 is MKUserLocation || $0 is AviationPoint) })
             FlyMap.draw(log, on: map)
         }
     }
@@ -371,6 +373,20 @@ struct FlyMap: UIViewRepresentable {
 
     final class Coordinator: NSObject, MKMapViewDelegate {
         var layer: ChartLayer?
+        var aviation: AviationLayer?
+        private var settle: DispatchWorkItem?
+
+        // the FAA's airspace, airports and navaids on Topo and Terrain, once the map settles
+        func mapView(_ mapView: MKMapView, regionDidChangeAnimated animated: Bool) {
+            settle?.cancel()
+            let w = DispatchWorkItem { [weak self, weak mapView] in
+                guard let self, let mapView else { return }
+                if self.aviation == nil { self.aviation = AviationLayer(map: mapView) }
+                if self.layer == .sectional { self.aviation?.clear() } else { self.aviation?.update() }
+            }
+            settle = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: w)
+        }
         var drawn = ""
         var placed = false
 
@@ -385,6 +401,7 @@ struct FlyMap: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
             if let tiles = overlay as? MKTileOverlay { return MKTileOverlayRenderer(tileOverlay: tiles) }
+            if let air = overlay as? AirspaceShape { return AviationLayer.renderer(air) }
             if let poly = overlay as? MKPolygon {
                 let r = MKPolygonRenderer(polygon: poly)
                 r.strokeColor = UIColor.systemPink
@@ -406,6 +423,7 @@ struct FlyMap: UIViewRepresentable {
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
             guard !(annotation is MKUserLocation) else { return nil }
+            if let av = annotation as? AviationPoint { return AviationLayer.view(av, mapView) }
             let v = mapView.dequeueReusableAnnotationView(withIdentifier: "pt") as? MKMarkerAnnotationView
                 ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "pt")
             v.annotation = annotation
