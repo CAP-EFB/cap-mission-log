@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.45.1';
+const APP_VERSION = '1.45.2';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3449,6 +3449,16 @@ function nativeMissionsVisible(visible) {
   if (nativeMissionsOn) Native.MissionLog.missionsVisible({ visible }).catch(() => {});
 }
 
+// Make a sortie (and its mission) current, staying on the page and tab.
+function selectSortie(id) {
+  const log = state.logs.find(l => l.id === id);
+  if (!log) return;
+  state.activeMissionId = log.missionId;
+  state.activeId = log.id;
+  save();
+  render();
+}
+
 const MISSIONS_ACTIONS = {
   // into the sortie, on the tab where it stands (Brief, Fly, Debrief or Close)
   openSortie: id => {
@@ -3461,14 +3471,7 @@ const MISSIONS_ACTIONS = {
     render();
     window.scrollTo(0, 0);
   },
-  selectSortie: id => {
-    const log = state.logs.find(l => l.id === id);
-    if (!log) return;
-    state.activeMissionId = log.missionId;
-    state.activeId = log.id;
-    save();
-    render();
-  },
+  selectSortie: id => selectSortie(id),
   copySortie: id => duplicateSortie(id),
   deleteSortie: id => deleteLog(id, true),
   addMission: () => openNewMissionSheet(),
@@ -6517,19 +6520,6 @@ function addOpsCheck() {
   });
 }
 
-// Open a sortie: on its Brief from Missions, on the same tab from the header.
-function switchLog(id, keepTab) {
-  const log = state.logs.find(l => l.id === id);
-  if (!log) return;
-  state.activeMissionId = log.missionId;
-  state.activeId = id;
-  closeSheet();
-  if (!keepTab || activeTab === 'logbook') activeTab = defaultTab();
-  save();
-  render();
-  window.scrollTo(0, 0);
-}
-
 // A mission's sorties, oldest first. Takes a sortie, a mission id, or nothing
 // for the picked mission.
 function missionSorties(of) {
@@ -6638,7 +6628,7 @@ function deleteLog(id, confirmed) {
 }
 
 // Header: pick the current sortie of this mission from a native popover under
-// the sortie name. Switching keeps the tab.
+// the sortie name. Switching stays on the page and tab, Missions included.
 function sortieSheet(anchor) {
   const log = activeSortie();
   if (!log) return;
@@ -6657,7 +6647,7 @@ function sortieSheet(anchor) {
       }))
     })
   }).then(result => {
-    if (result && result.id && result.id !== log.id) switchLog(result.id, true);
+    if (result && result.id && result.id !== log.id) selectSortie(result.id);
   }).catch(err => console.warn('[sorties]', err));
 }
 
