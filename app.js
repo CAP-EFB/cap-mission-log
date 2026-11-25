@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.47.2';
+const APP_VERSION = '1.47.3';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3907,8 +3907,6 @@ function planSectionsHTML(log) {
         ${field('Sortie Type', selectInput('sortieType', log.sortieType, SORTIE_TYPES, 'Sortie Type'))}
         ${field('Sortie Objective', textInput('brief.objective', log.brief.objective))}
         ${field('Area of Operations', textInput('brief.areaOfOps', log.brief.areaOfOps))}
-        ${field('Tail No.', textInput('aircraft', log.aircraft, { autocap: 'characters', placeholder: 'N123CP' }))}
-        ${field('Call Sign', textInput('callsign', log.callsign, { autocap: 'characters', placeholder: 'CAP1234' }))}
         ${field('Dep. Airport', textInput('depAirport', log.depAirport, { autocap: 'characters', placeholder: 'KBED' }))}
         ${field('Dest. Airport', textInput('destAirport', log.destAirport, { autocap: 'characters', placeholder: 'KBED' }))}
         ${field('ETD (Z)', textInput('brief.etd', log.brief.etd, { className: 'mono', norm: 'time', inputmode: 'numeric', maxlength: 4, placeholder: 'HHMM' }))}
@@ -4097,8 +4095,10 @@ function planSectionsHTML(log) {
 function aircraftCardHTML(log) {
   const a = log.aircraftInfo;
   return `<section class="card">
-      <div class="card-head"><div class="head-left"><h2>Aircraft</h2></div><span class="muted small">${esc(log.aircraft || 'Tail No. above')}</span></div>
+      <div class="card-head"><div class="head-left"><h2>Aircraft</h2></div></div>
       <div class="form-grid">
+        ${field('Tail No.', textInput('aircraft', log.aircraft, { autocap: 'characters', placeholder: 'N123CP' }))}
+        ${field('Call Sign', textInput('callsign', log.callsign, { autocap: 'characters', placeholder: 'CAP1234' }))}
         ${field('Type', textInput('aircraftInfo.type', a.type, { autocap: 'characters', placeholder: 'C182T' }))}
         ${field('TAS (Knots)', textInput('aircraftInfo.tas', a.tas, { className: 'mono', inputmode: 'numeric' }))}
         ${field('Color / Description', textInput('aircraftInfo.color', a.color))}
