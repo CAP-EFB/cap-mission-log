@@ -6,7 +6,7 @@
    localStorage mirror).
    ========================================================================= */
 
-const APP_VERSION = '1.45.2';
+const APP_VERSION = '1.46.0';
 const STATE_KEY = 'observer-log-state-v1';
 const STATE_MIRROR_LIMIT = 2000000;
 const DB_NAME = 'observer-log';
@@ -3502,24 +3502,6 @@ function setMissionClosed(mission, closed) {
   toast('Mission ' + missionTitle(mission) + (closed ? ' closed · moved to Closed' : ' reopened'));
 }
 
-// The picked mission, at the top of Missions: its sorties and the way to add one.
-
-function missionFieldsHTML(values, bind) {
-  const input = (key, opts) => bind
-    ? textInput('m.' + key, values[key], opts)
-    : `<input class="input ${opts.className || ''}" id="nm-${key}" autocapitalize="${opts.autocap || 'characters'}" placeholder="${esc(opts.placeholder || '')}" value="${esc(values[key] || '')}">`;
-  return `<div class="form-grid">
-      <label class="field"><span>Mission No.</span>${input('number', { autocap: 'characters', placeholder: '27-T-3852' })}</label>
-      <label class="field"><span>Mission Symbol</span>${input('symbol', { autocap: 'characters', placeholder: 'A31' })}</label>
-      <label class="field span-2"><span>Mission Name</span>${input('name', { autocap: 'words', placeholder: 'As in WMIRS' })}</label>
-      <label class="field"><span>Mission date</span>
-        <div class="input-btn">
-          ${input('date', { className: 'mono', autocap: 'characters', placeholder: 'DD MMM YY' })}
-          <button type="button" class="mini" data-act="${bind ? 'mission-today' : 'nm-today'}">Today</button>
-        </div></label>
-    </div>`;
-}
-
 // Adding a mission: its WMIRS number (required), symbol, name, date and base.
 function openNewMissionSheet() {
   // a native form sheet: a centred card that iPadOS keeps clear of the keyboard
@@ -3541,30 +3523,35 @@ function openNewMissionSheet() {
   }).catch(err => { console.warn('[form]', err); toast('Could not open the form'); });
 }
 
-// The picked mission's own details, from Missions or the header.
-// The mission Mission details is open for: any mission from the Missions list,
-// without making it current; the current one from the header.
-let detailsMissionId = '';
-function detailsMission() {
-  return missionById(detailsMissionId) || activeMission();
-}
-
+// Mission details, a native form sheet: the WMIRS fields, Close or Reopen,
+// and Delete. Opened for any mission from Missions (without making it
+// current), or for the current one from the header.
 function openMissionSheet(id) {
   const mission = missionById(id) || activeMission();
   if (!mission) { openNewMissionSheet(); return; }
-  detailsMissionId = mission.id;
-  openSheet({
-    title: 'Mission details',
-    sub: 'Shared by every sortie',
-    body: `<div id="mission-card">${missionFieldsHTML(mission, true)}</div>
-    <p class="sheet-note">${mission.closed
-      ? 'This mission is closed. Reopen it to keep adding sorties.'
-      : 'Close the mission once it is closed in WMIRS. Its sorties stay on this iPad.'}</p>`,
-    footer: `<button type="button" class="btn danger left" data-act="del-mission">Delete mission</button>
-      <button type="button" class="btn" data-act="toggle-mission-closed">${mission.closed ? 'Reopen mission' : 'Close mission'}</button>
-      <button type="button" class="btn primary" data-close>Done</button>`,
-    onClose: () => { detailsMissionId = ''; render(); }
-  });
+  const sorties = missionSorties(mission.id);
+  const hobbs = sorties.reduce((sum, l) => sum + (timeTotals(l).hobbs || 0), 0);
+  Native.MissionLog.missionDetails({
+    data: JSON.stringify({
+      dark: appDark(), closed: !!mission.closed,
+      number: mission.number || '', symbol: mission.symbol || '', name: mission.name || '', date: mission.date || '',
+      hobbs: hobbs ? fmtDecimal(hobbs, 1) : '', sorties: sorties.length
+    })
+  }).then(result => {
+    if (!result || !result.act) return;
+    if (result.act === 'delete') { deleteMission(mission.id); return; }
+    const v = result.values || {};
+    const number = String(v.number || '').trim().toUpperCase();
+    if (number) mission.number = number;
+    mission.symbol = String(v.symbol || '').trim().toUpperCase();
+    mission.name = String(v.name || '').trim();
+    mission.date = String(v.date || '').trim().toUpperCase();
+    mission.updatedAt = Date.now();
+    if (result.act === 'toggleClosed') { setMissionClosed(mission, !mission.closed); return; }
+    save();
+    render();
+    toast('Mission ' + missionTitle(mission) + ' saved');
+  }).catch(err => { console.warn('[mission]', err); toast('Could not open mission details'); });
 }
 
 function todayMissionDate() {
@@ -6584,12 +6571,10 @@ function addSortie(missionId) {
   openAddSortieSheet(mission.id);
 }
 
-function deleteMission() {
-  const mission = detailsMission();
+// Delete a mission and its sorties; Mission details has already asked.
+function deleteMission(id) {
+  const mission = missionById(id);
   if (!mission) return;
-  const sorties = missionSorties(mission.id);
-  if (!confirm('Delete mission ' + missionTitle(mission) + ' and its ' + sorties.length + ' sortie' +
-    (sorties.length === 1 ? '' : 's') + '? This cannot be undone.')) return;
   state.logs = state.logs.filter(l => l.missionId !== mission.id);
   state.missions = state.missions.filter(m => m !== mission);
   if (state.activeMissionId === mission.id) {
@@ -7749,12 +7734,7 @@ const actions = {
   },
   // the header's mission: its details, or Add Mission when none is picked
   'edit-mission': () => openMissionSheet(),
-  'toggle-mission-closed': () => {
-    const mission = detailsMission();
-    if (mission) setMissionClosed(mission, !mission.closed);
-  },
   'show-missions': () => switchTab('logbook'),
-  'del-mission': () => deleteMission(),
   'new-mission': () => openNewMissionSheet(),
   'dup-sortie': el => duplicateSortie(el.dataset.id),
   'goto-ops': () => {
@@ -8082,15 +8062,6 @@ const actions = {
       if (activeTab === 'plan') render();
     });
   },
-  'mission-today': () => {
-    // The local calendar date, as it would be written on the paper form.
-    const mission = detailsMission();
-    if (!mission) return;
-    mission.date = todayMissionDate();
-    const input = $('[data-bind="m.date"]');
-    if (input) input.value = mission.date;
-    save();
-  },
   'sar-choice': el => {
     // Tap the selected option again to clear it.
     const group = el.closest('[data-choice]');
@@ -8242,19 +8213,13 @@ document.addEventListener('input', event => {
 
   const value = el.type === 'checkbox' ? el.checked : el.value;
   if (path.startsWith('settings.')) setPath(state, path, value);
-  else if (path.startsWith('m.')) {
-    // the mission's own fields, from Mission details
-    const mission = detailsMission();
-    if (!mission) return;
-    setPath(mission, path.slice(2), value);
-    mission.updatedAt = Date.now();
-  } else {
+  else {
     setPath(activeLog(), path, value);
   }
 
   if (el.matches('[data-coord]')) updateCoordHelp(el);
   if (el.matches('textarea[maxlength]')) updateCharCount(el);
-  if (/^(m\.number|sortie|aircraft|callsign|crew\.)/.test(path)) renderStrip();
+  if (/^(sortie|aircraft|callsign|crew\.)/.test(path)) renderStrip();
   if (path === 'notes') updateNotesMeta();
   if (/^(sar\.corners|entry|exit)\./.test(path) && !mapSaveJob) renderOfflineMapsCard();
 

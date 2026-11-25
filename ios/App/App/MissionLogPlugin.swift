@@ -45,7 +45,8 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "missionsVisible", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "missionsHide", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "missionsToast", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "sortiePicker", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "sortiePicker", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "missionDetails", returnType: CAPPluginReturnPromise)
     ]
 
     /// A native form sheet: text fields and dates, with Cancel and a save
@@ -158,6 +159,35 @@ public class MissionLogPlugin: CAPPlugin, CAPBridgedPlugin {
                 pop.permittedArrowDirections = [.up, .down]
                 pop.delegate = delegate
             }
+            parent.present(host, animated: true)
+        }
+    }
+
+    /// Mission details as a native form sheet. Resolves {act, values}: act is
+    /// save, toggleClosed (with the edits) or delete; {} when cancelled.
+    private var detailsDelegate: SortiePickerDelegate?
+
+    @objc func missionDetails(_ call: CAPPluginCall) {
+        guard let json = call.getString("data")?.data(using: .utf8),
+              let data = try? JSONDecoder().decode(MissionDetailsData.self, from: json) else { call.reject("bad mission data"); return }
+        DispatchQueue.main.async {
+            guard let parent = self.bridge?.viewController else { call.reject("no view controller"); return }
+            var answered = false
+            let answer: ([String: Any]) -> Void = { result in
+                if answered { return }
+                answered = true
+                call.resolve(result)
+            }
+            let host = UIHostingController(rootView: MissionDetailsView(data: data) { result in
+                answer(result)
+                parent.dismiss(animated: true)
+            })
+            host.modalPresentationStyle = .formSheet
+            host.overrideUserInterfaceStyle = data.dark ? .dark : .light
+            host.preferredContentSize = CGSize(width: 560, height: 720)
+            let delegate = SortiePickerDelegate { answer([:]) }   // swiped away: cancelled
+            self.detailsDelegate = delegate
+            host.presentationController?.delegate = delegate
             parent.present(host, animated: true)
         }
     }
@@ -1648,6 +1678,156 @@ struct SortiePickerView: View {
         }()
         return Image(systemName: name).font(.system(size: 14, weight: .semibold))
             .foregroundStyle(fg).frame(width: 34, height: 34).background(bg, in: Circle())
+    }
+}
+
+// MARK: - Mission details
+
+struct MissionDetailsData: Decodable {
+    let dark, closed: Bool
+    let number, symbol, name, date, hobbs: String
+    let sorties: Int
+}
+
+struct MissionDetailsView: View {
+    let data: MissionDetailsData
+    let finish: ([String: Any]) -> Void
+    @State private var number: String
+    @State private var symbol: String
+    @State private var name: String
+    @State private var date: Date?
+    @State private var confirmDelete = false
+    private var c: MissionsPalette { .of(data.dark) }
+
+    // "24 NOV 26", as mission dates are written in the app and on the CAPF 104
+    private static let format: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "dd MMM yy"
+        return f
+    }()
+
+    init(data: MissionDetailsData, finish: @escaping ([String: Any]) -> Void) {
+        self.data = data
+        self.finish = finish
+        _number = State(initialValue: data.number)
+        _symbol = State(initialValue: data.symbol)
+        _name = State(initialValue: data.name)
+        _date = State(initialValue: Self.format.date(from: data.date.capitalized))
+    }
+
+    private var values: [String: String] {
+        ["number": number.trimmingCharacters(in: .whitespaces).uppercased(),
+         "symbol": symbol.trimmingCharacters(in: .whitespaces).uppercased(),
+         "name": name.trimmingCharacters(in: .whitespaces),
+         "date": date.map { Self.format.string(from: $0).uppercased() } ?? (data.date.isEmpty ? "" : data.date)]
+    }
+    private var valid: Bool { !number.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 14) {
+                        Image(systemName: data.closed ? "lock.fill" : "text.book.closed.fill")
+                            .font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 52, height: 52)
+                            .background(LinearGradient(colors: [c.navy, c.navy2], startPoint: .topLeading, endPoint: .bottomTrailing),
+                                        in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 8) {
+                                Text(number.isEmpty ? "Mission" : number.uppercased())
+                                    .font(.system(size: 22, weight: .bold, design: .rounded)).foregroundStyle(c.text)
+                                Text(data.closed ? "Closed" : "Open").font(.caption.weight(.bold))
+                                    .padding(.horizontal, 8).padding(.vertical, 2)
+                                    .background(Capsule().fill(data.closed ? c.line : c.greenSoft))
+                                    .foregroundStyle(data.closed ? c.muted : c.green)
+                            }
+                            Text("\(data.sorties) sortie\(data.sorties == 1 ? "" : "s")" + (data.hobbs.isEmpty ? "" : " · \(data.hobbs) Hobbs"))
+                                .font(.subheadline).foregroundStyle(c.muted)
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .listRowBackground(c.card)
+
+                Section {
+                    field("Mission No.", text: $number, placeholder: "27-T-3852", caps: .characters)
+                    field("Mission Symbol", text: $symbol, placeholder: "A31", caps: .characters)
+                    field("Mission Name", text: $name, placeholder: "As in WMIRS", caps: .words)
+                    if let current = date {
+                        HStack {
+                            DatePicker("Mission Date", selection: Binding(get: { current }, set: { date = $0 }), displayedComponents: .date)
+                                .foregroundStyle(c.text)
+                            Button { date = nil } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(c.muted) }
+                                .buttonStyle(.plain).accessibilityLabel("Clear date")
+                        }
+                    } else {
+                        HStack {
+                            Text("Mission Date").foregroundStyle(c.text)
+                            Spacer()
+                            Button("Add date") { date = Date() }
+                        }
+                    }
+                } header: { Text("From WMIRS") } footer: {
+                    Text("Shared by every sortie of this mission.")
+                }
+                .listRowBackground(c.card)
+
+                Section {
+                    Button { finish(["act": "toggleClosed", "values": values]) } label: {
+                        Label(data.closed ? "Reopen mission" : "Close mission", systemImage: data.closed ? "lock.open" : "lock")
+                    }
+                    .disabled(!valid)
+                } footer: {
+                    Text(data.closed ? "Reopen it to keep adding sorties."
+                                     : "Close the mission once it is closed in WMIRS. Its sorties stay on this iPad.")
+                }
+                .listRowBackground(c.card)
+
+                Section {
+                    Button(role: .destructive) { confirmDelete = true } label: {
+                        Label("Delete mission", systemImage: "trash")
+                    }
+                }
+                .listRowBackground(c.card)
+            }
+            .scrollContentBackground(.hidden)
+            .background(c.bg)
+            .navigationTitle("Mission details")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(c.bg, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { finish([:]) }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { finish(["act": "save", "values": values]) }
+                        .fontWeight(.bold)
+                        .disabled(!valid)
+                }
+            }
+            .confirmationDialog("Delete mission \(data.number)?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete mission and \(data.sorties) sortie\(data.sorties == 1 ? "" : "s")", role: .destructive) {
+                    finish(["act": "delete"])
+                }
+            } message: {
+                Text("Its sorties, with their checkpoints, notes, sketches and debriefs, are deleted from this iPad. This cannot be undone.")
+            }
+        }
+        .tint(c.blue)
+    }
+
+    private func field(_ label: String, text: Binding<String>, placeholder: String, caps: TextInputAutocapitalization) -> some View {
+        HStack {
+            Text(label).foregroundStyle(c.text)
+            Spacer(minLength: 16)
+            TextField(placeholder, text: text)
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(caps)
+                .autocorrectionDisabled()
+                .foregroundStyle(c.blue)
+        }
     }
 }
 
