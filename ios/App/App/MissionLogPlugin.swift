@@ -1227,6 +1227,13 @@ struct MissionsScreen: View {
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
+            // rows fade out as they scroll up under the card, rather than stop at a hard line
+            .mask(
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 28)
+                    Rectangle()
+                }
+            )
         }
         .background(c.bg)
         .tint(c.blue)
