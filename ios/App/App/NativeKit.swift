@@ -1111,7 +1111,7 @@ struct MissionsScreen: View {
                     LinearGradient(colors: [c.navy, c.navy2], startPoint: .topLeading, endPoint: .bottomTrailing)
                     Image("CessnaFlight").renderingMode(.template).resizable().scaledToFit()
                         .frame(width: 300)
-                        .foregroundStyle(.white.opacity(0.06)).offset(x: -10, y: 14)
+                        .foregroundStyle(.white.opacity(0.06)).scaleEffect(x: -1, y: 1).offset(x: -60, y: 14)
                 }
             )
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
