@@ -1109,8 +1109,9 @@ struct MissionsScreen: View {
             .background(
                 ZStack(alignment: .bottomTrailing) {
                     LinearGradient(colors: [c.navy, c.navy2], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "airplane").font(.system(size: 170, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.05)).rotationEffect(.degrees(-30)).offset(x: 30, y: 40)
+                    Image("CessnaTakeoff").renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 240)
+                        .foregroundStyle(.white.opacity(0.06)).rotationEffect(.degrees(-18)).offset(x: 4, y: -28)
                 }
             )
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
