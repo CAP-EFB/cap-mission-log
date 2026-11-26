@@ -1107,11 +1107,11 @@ struct MissionsScreen: View {
             .padding(20)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                ZStack(alignment: .bottomTrailing) {
+                ZStack(alignment: .topTrailing) {
                     LinearGradient(colors: [c.navy, c.navy2], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image("CessnaTakeoff").renderingMode(.template).resizable().scaledToFit()
-                        .frame(width: 240)
-                        .foregroundStyle(.white.opacity(0.06)).rotationEffect(.degrees(-18)).offset(x: 4, y: -28)
+                    Image("CessnaFlight").renderingMode(.template).resizable().scaledToFit()
+                        .frame(width: 300)
+                        .foregroundStyle(.white.opacity(0.06)).offset(x: -10, y: 14)
                 }
             )
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
