@@ -127,7 +127,12 @@ final class ChartOverlay: MKTileOverlay {
         tileSize = CGSize(width: 256, height: 256)
     }
     override func loadTile(at path: MKTileOverlayPath, result: @escaping (Data?, Error?) -> Void) {
-        TileStore.shared.tile(layer, path.z, path.x, path.y) { result($0 ?? Data(), nil) }
+        TileStore.shared.tile(layer, path.z, path.x, path.y) { data in
+            // a tile fetched over the network arrives on a background queue; MapKit does not
+            // draw it until the map next moves, so the chart stayed blank until a pan or zoom.
+            // Handing it over on the main queue lets the renderer show it as it arrives.
+            DispatchQueue.main.async { result(data ?? Data(), nil) }
+        }
     }
 }
 
