@@ -293,7 +293,9 @@ struct RootView: View {
             }
         }
         .padding(5)
-        .glass(in: Capsule())
+        // the sketch paper is light even in dark mode: without a tint the glass turns white
+        // and the bar loses the header's navy. Light mode already reads dark text on light glass.
+        .glass(in: Capsule(), tint: isDark ? chrome.opacity(0.85) : nil)
         .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
         .frame(maxWidth: 760)
         .padding(.horizontal, 24)
