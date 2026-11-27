@@ -132,7 +132,7 @@ struct RootView: View {
                 }
             }
             HStack(spacing: 4) {
-                headerButton("square.and.arrow.up", "Share the mission log PDF") { Actions.print() }
+                headerShare
                 headerButton("gearshape", "Settings and more") { Actions.menu() }
             }
         }
@@ -147,23 +147,38 @@ struct RootView: View {
         }
     }
 
-    private func headerButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            // plain white on the navy bar: glass reads as a grey blob there.
-            // Both glyphs are drawn at one height: the share's up-arrow stretches its
-            // symbol taller than the gear, which left the two sitting at different
-            // visual heights across the header's middle.
-            Image(systemName: icon)
-                .resizable()
-                .fontWeight(.semibold)
-                .scaledToFit()
-                .frame(height: 19)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-                .foregroundStyle(.white)
+    /// The two exports the header offers, on every page. The Close page no longer
+    /// repeats them: this is the one place they live.
+    private var headerShare: some View {
+        Menu {
+            Button { Actions.print() } label: { Label("Share signed log (PDF)", systemImage: "square.and.arrow.up") }
+            Button { Actions.capf104() } label: { Label("CAPF 104 (PDF)", systemImage: "doc.richtext") }
+        } label: {
+            headerIcon("square.and.arrow.up")
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(label)
+        .accessibilityLabel("Share")
+    }
+
+    private func headerButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
+        Button(action: run) { headerIcon(icon) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+    }
+
+    private func headerIcon(_ icon: String) -> some View {
+        // plain white on the navy bar: glass reads as a grey blob there.
+        // Both glyphs are drawn at one height: the share's up-arrow stretches its
+        // symbol taller than the gear, which left the two sitting at different
+        // visual heights across the header's middle.
+        Image(systemName: icon)
+            .resizable()
+            .fontWeight(.semibold)
+            .scaledToFit()
+            .frame(height: 19)
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+            .foregroundStyle(.white)
     }
 
     /// Navy with a faint chart texture (contours, a river, a graticule) that thins out towards the bottom edge.

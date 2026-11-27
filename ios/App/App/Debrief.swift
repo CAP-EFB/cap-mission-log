@@ -1,6 +1,7 @@
 import UIKit
 import SwiftUI
 import PencilKit
+import CoreImage
 
 // MARK: - Debrief: the same sidebar-and-form screen as the Brief
 
@@ -124,6 +125,7 @@ struct CloseScreen: View {
     @ObservedObject var app = AppState.shared
     let dark: Bool
     @State private var clearToken = 0
+    @State private var confirmClose = false
     private var c: MissionsPalette { .of(dark) }
 
     var body: some View {
@@ -147,13 +149,11 @@ struct CloseScreen: View {
                     field("Printed name", "signoff.name", log, caps: .characters)
                     field("CAPID", "signoff.capid", log, keyboard: .numberPad)
                     HStack {
-                        Text("Date time").foregroundStyle(c.text)
+                        Text("Signing time").foregroundStyle(c.text)
                         Spacer(minLength: 16)
-                        TextField(Zulu.dateTime(), text: binding("signoff.dateTime", log))
-                            .multilineTextAlignment(.trailing).monospacedDigit().foregroundStyle(c.blue)
-                            .textInputAutocapitalization(.characters).autocorrectionDisabled()
-                        Button("Now") { app.setLog(log.id, "signoff.dateTime", Zulu.dateTime()); Toaster.shared.show("Date time stamped") }
-                            .glassButton().controlSize(.small)
+                        Text(log.s("signoff.dateTime").isEmpty ? "Set when you sign" : log.s("signoff.dateTime"))
+                            .monospacedDigit()
+                            .foregroundStyle(log.s("signoff.dateTime").isEmpty ? c.muted : c.text)
                     }
                 } header: { Text("Sign-off") }
                 .listRowBackground(c.card)
@@ -161,33 +161,77 @@ struct CloseScreen: View {
                 Section {
                     SignaturePad(existing: log.s("signoff.signature"), clearToken: clearToken) { dataURL in
                         app.setLog(log.id, "signoff.signature", dataURL)
+                        if !dataURL.isEmpty, log.s("signoff.dateTime").isEmpty {
+                            app.setLog(log.id, "signoff.dateTime", Zulu.dateTime())
+                        }
                     }
                     .frame(height: 200)
                     .listRowInsets(EdgeInsets())
-                    Button(role: .destructive) {
+                    Button {
                         clearToken += 1
                         app.setLog(log.id, "signoff.signature", "")
+                        app.setLog(log.id, "signoff.dateTime", "")
                     } label: { Label("Clear signature", systemImage: "eraser") }
                 } header: { Text("Signature") } footer: {
-                    Text("Sign with a finger or Apple Pencil. The signature is stored only on this iPad and appears on the printed log.")
+                    Text("Sign with a finger or Apple Pencil. It stays on this iPad; the printed log renders it in black.")
                 }
                 .listRowBackground(c.card)
 
-                Section {
-                    if !log.closed {
-                        Button { close(log) } label: { Label("Close sortie", systemImage: "lock") }
+                if !log.closed {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button { confirmClose = true } label: {
+                                Label("Close sortie", systemImage: "lock").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .disabled(!missing(log).isEmpty)
+                            if !missing(log).isEmpty {
+                                Text("Needs \(listed(missing(log))).")
+                                    .font(.footnote).foregroundStyle(c.muted)
+                            }
+                        }
+                    } footer: {
+                        Text("Close the sortie only after it is signed and debriefed in WMIRS.")
                     }
-                    Button { Actions.print() } label: { Label("Share signed log (PDF)", systemImage: "square.and.arrow.up") }
-                    Button { Actions.capf104() } label: { Label("CAPF 104 (PDF)", systemImage: "doc.richtext") }
-                } footer: {
-                    Text("Close the sortie once it is signed and debriefed in WMIRS. Share builds the mission log PDF with this sign-off for AirDrop, Mail, Messages or Save to Files. CAPF 104 fills in the CAP's own form.")
+                    .listRowBackground(c.card)
                 }
-                .listRowBackground(c.card)
             }
             .scrollContentBackground(.hidden)
             .clearOfTabBar()
             .background(c.bg)
             .tint(c.blue)
+            .onAppear { stamp(log) }
+            .confirmationDialog("Close \(app.label(log))?", isPresented: $confirmClose, titleVisibility: .visible) {
+                Button("Close sortie", role: .destructive) { close(log) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This marks the sortie closed. It can be reopened from this page.")
+            }
+        }
+    }
+
+    private func stamp(_ log: Sortie) {
+        guard !log.s("signoff.signature").isEmpty, log.s("signoff.dateTime").isEmpty else { return }
+        app.setLog(log.id, "signoff.dateTime", Zulu.dateTime())
+    }
+
+    /// What the close still needs. It is the footer's rule, checked.
+    private func missing(_ log: Sortie) -> [String] {
+        var out: [String] = []
+        if Util.trimmed(log.s("signoff.name")).isEmpty { out.append("printed name") }
+        if Util.trimmed(log.s("signoff.capid")).isEmpty { out.append("CAPID") }
+        if log.s("signoff.signature").isEmpty { out.append("signature") }
+        if Util.trimmed(log.s("debrief.debriefedAt")).isEmpty { out.append("WMIRS debrief") }
+        return out
+    }
+
+    private func listed(_ parts: [String]) -> String {
+        switch parts.count {
+        case 0: return ""
+        case 1: return parts[0]
+        case 2: return parts[0] + " and " + parts[1]
+        default: return parts.dropLast().joined(separator: ", ") + " and " + (parts.last ?? "")
         }
     }
 
@@ -211,7 +255,7 @@ struct CloseScreen: View {
     }
 
     private func close(_ log: Sortie) {
-        guard !log.s("signoff.signature").isEmpty else { Toaster.shared.show("Sign the sortie before closing it"); return }
+        guard missing(log).isEmpty else { return }
         app.updateLog(log.id) { j in
             j["closed"] = true
             j["closedAt"] = Util.now()
@@ -233,9 +277,20 @@ struct CloseScreen: View {
     }
 }
 
-/// A signature line on white paper: PencilKit, finger or Pencil. Saved as a
-/// PNG data URL the size of the old pad (1000 × 240), drawn over the earlier
-/// signature when there is one.
+/// The box the signature lives in. SwiftUI can call `updateUIView` before the
+/// box has its final size, so the canvas and the line are framed from layout,
+/// not from that update.
+final class SignatureBox: UIView {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for tag in [1, 2, 3] { viewWithTag(tag)?.frame = bounds }
+    }
+}
+
+/// A signature pad built for the cockpit: a black screen with light ink, so it
+/// does not flare at night. What is stored, and printed, stays black ink on
+/// white: an earlier signature is inverted for the screen, and new ink is turned
+/// black again on export.
 struct SignaturePad: UIViewRepresentable {
     let existing: String
     let clearToken: Int
@@ -244,18 +299,22 @@ struct SignaturePad: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UIView {
-        let box = UIView()
-        box.backgroundColor = .white
+        let box = SignatureBox()
+        box.backgroundColor = .black
         let base = UIImageView()
         base.contentMode = .scaleToFill
         base.tag = 1
         box.addSubview(base)
+        let rule = UIImageView(image: Coordinator.rule())
+        rule.contentMode = .scaleToFill
+        rule.tag = 3
+        box.addSubview(rule)
         let canvas = PKCanvasView()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.drawingPolicy = .anyInput
-        canvas.tool = PKInkingTool(.pen, color: UIColor(red: 0.07, green: 0.1, blue: 0.16, alpha: 1), width: 3)
-        canvas.overrideUserInterfaceStyle = .light
+        canvas.tool = PKInkingTool(.pen, color: .white, width: 3)
+        canvas.overrideUserInterfaceStyle = .dark
         canvas.delegate = context.coordinator
         canvas.tag = 2
         box.addSubview(canvas)
@@ -268,12 +327,14 @@ struct SignaturePad: UIViewRepresentable {
     func updateUIView(_ box: UIView, context: Context) {
         let bounds = box.bounds
         box.viewWithTag(1)?.frame = bounds
+        box.viewWithTag(3)?.frame = bounds
         box.viewWithTag(2)?.frame = bounds
         context.coordinator.parent = self
         if context.coordinator.clearToken != clearToken {
             context.coordinator.clearToken = clearToken
             context.coordinator.canvas?.drawing = PKDrawing()
-            context.coordinator.base?.image = Coordinator.line()
+            context.coordinator.original = nil
+            context.coordinator.base?.image = nil
         }
     }
 
@@ -281,19 +342,26 @@ struct SignaturePad: UIViewRepresentable {
         var parent: SignaturePad
         var canvas: PKCanvasView?
         var base: UIImageView?
+        /// The stored signature: black ink on white, for the PDF.
+        var original: UIImage?
         var clearToken: Int
         private var work: DispatchWorkItem?
+        private static let ciContext = CIContext(options: nil)
         init(_ parent: SignaturePad) { self.parent = parent; clearToken = parent.clearToken }
 
         func load(_ dataURL: String) {
-            guard let comma = dataURL.firstIndex(of: ","), let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])) else {
-                base?.image = Coordinator.line()
+            guard let comma = dataURL.firstIndex(of: ","),
+                  let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
+                  let image = UIImage(data: data) else {
+                original = nil
+                base?.image = nil
                 return
             }
-            base?.image = UIImage(data: data)
+            original = image
+            base?.image = Coordinator.inverted(image)
         }
 
-        /// The empty pad: white, with the line to sign on.
+        /// The empty pad for the PDF: white, with the line to sign on.
         static func line() -> UIImage {
             let size = CGSize(width: 1000, height: 240)
             return UIGraphicsImageRenderer(size: size).image { ctx in
@@ -306,6 +374,27 @@ struct SignaturePad: UIViewRepresentable {
                 p.lineWidth = 1.5
                 p.stroke()
             }
+        }
+
+        /// The line on the dark screen: transparent, light gray.
+        static func rule() -> UIImage {
+            let size = CGSize(width: 1000, height: 240)
+            return UIGraphicsImageRenderer(size: size).image { _ in
+                UIColor(white: 0.72, alpha: 1).setStroke()
+                let p = UIBezierPath()
+                p.move(to: CGPoint(x: 40, y: size.height - 30))
+                p.addLine(to: CGPoint(x: size.width - 40, y: size.height - 30))
+                p.lineWidth = 1.5
+                p.stroke()
+            }
+        }
+
+        /// The stored black-on-white signature, turned light for the dark screen.
+        static func inverted(_ image: UIImage) -> UIImage? {
+            guard let ci = CIImage(image: image) else { return nil }
+            let out = ci.applyingFilter("CIColorInvert")
+            guard let cg = ciContext.createCGImage(out, from: out.extent) else { return nil }
+            return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -323,9 +412,9 @@ struct SignaturePad: UIViewRepresentable {
             let image = UIGraphicsImageRenderer(size: size).image { ctx in
                 UIColor.white.setFill()
                 ctx.fill(CGRect(origin: .zero, size: size))
-                (base?.image ?? Coordinator.line()).draw(in: CGRect(origin: .zero, size: size))
+                (original ?? Coordinator.line()).draw(in: CGRect(origin: .zero, size: size))
                 let ink = canvas.drawing.image(from: bounds, scale: max(size.width / max(bounds.width, 1), 1))
-                ink.draw(in: CGRect(origin: .zero, size: size))
+                ink.withTintColor(.black, renderingMode: .alwaysTemplate).draw(in: CGRect(origin: .zero, size: size))
             }
             guard let png = image.pngData() else { return }
             parent.changed("data:image/png;base64," + png.base64EncodedString())
