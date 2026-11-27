@@ -432,6 +432,9 @@ final class BriefModel: ObservableObject {
     var title = "Brief"
     var catalog: (SortieDoc, Bool) -> [BriefSection] = BriefCatalog.sections
     var sections: [BriefSection] { catalog(doc, hasPlan) }
+    /// The Debrief marks its sections off explicitly; the Brief keeps its fill rings.
+    @Published var showsDone = false
+    var donePath = "brief.done"
 
     func apply(doc newDoc: [String: Any], dark: Bool, current: String, hasPlan: Bool) {
         doc = SortieDoc(root: newDoc)
@@ -475,6 +478,14 @@ final class BriefModel: ObservableObject {
     func go(_ key: String) {
         current = key
         send(["act": "goto", "key": key])
+    }
+
+    func isDone(_ key: String) -> Bool { doc.bool(donePath + "." + key) }
+
+    /// A section is finished: keep that, and go on to the next one.
+    func markDone(_ key: String, next: String?) {
+        set(donePath + "." + key, true)
+        if let next { go(next) } else { flash("\(title) complete") }
     }
 
     /// Actions done here (lists, copying entry to exit); the rest go to the shell.
@@ -596,7 +607,7 @@ struct BriefScreen: View {
                         let f = fills[i]
                         Button { focus = nil; model.go(s.key) } label: {
                             HStack(spacing: 12) {
-                                ring(f.filled, f.total)
+                                if model.showsDone { sectionIcon(s) } else { ring(f.filled, f.total) }
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(s.title).font(.body.weight(.semibold))
                                         .foregroundStyle(s.key == model.current ? c.blue : c.text)
@@ -641,6 +652,17 @@ struct BriefScreen: View {
         .frame(width: 24, height: 24)
     }
 
+    /// The section's own symbol on the Debrief, green once it is marked done.
+    private func sectionIcon(_ s: BriefSection) -> some View {
+        let done = model.isDone(s.key)
+        let current = s.key == model.current
+        return Image(systemName: s.icon)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(done ? Color.white : (current ? c.blue : c.muted))
+            .frame(width: 24, height: 24)
+            .background(done ? c.green : (current ? c.blueSoft : Color.clear), in: Circle())
+    }
+
     // MARK: detail
 
     private func detail(_ sections: [BriefSection]) -> some View {
@@ -666,7 +688,17 @@ struct BriefScreen: View {
                             .glassButton()
                     }
                     Spacer(minLength: 0)
-                    if let n = next {
+                    if model.showsDone {
+                        let done = model.isDone(s.key)
+                        Button {
+                            focus = nil
+                            model.markDone(s.key, next: next?.key)
+                        } label: {
+                            Label(done ? "Done" : "Mark Done", systemImage: done ? "checkmark.circle.fill" : "checkmark")
+                                .lineLimit(1)
+                        }
+                        .glassButton(prominent: true, tint: done ? c.green : Theme.blue)
+                    } else if let n = next {
                         Button { focus = nil; model.go(n.key) } label: {
                             HStack(spacing: 6) { Text("Next: " + n.title).lineLimit(1); Image(systemName: "chevron.right") }
                         }

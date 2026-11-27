@@ -349,6 +349,8 @@ struct RootView: View {
         debrief.title = "Debrief"
         debrief.current = "times"
         debrief.catalog = DebriefCatalog.sections
+        debrief.showsDone = true
+        debrief.donePath = "debrief.done"
         debrief.send = { data in
             guard let log = app.activeSortie else { return }
             switch Util.str(data["act"]) {
