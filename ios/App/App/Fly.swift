@@ -436,15 +436,16 @@ struct FlyMap: UIViewRepresentable {
         }
 
         /// Where the iPad is, shown where its own blue dot was: the supplied top-view
-        /// Cessna, kept above the map's detail with a white halo so it reads on both
-        /// the dark and light charts.
+        /// Cessna, in the app's blue with a white halo and a glow that breathes.
         private func aircraftView(_ annotation: MKAnnotation, on map: MKMapView) -> MKAnnotationView {
-            let v = map.dequeueReusableAnnotationView(withIdentifier: "aircraft") ?? MKAnnotationView(annotation: annotation, reuseIdentifier: "aircraft")
+            let v = map.dequeueReusableAnnotationView(withIdentifier: "aircraft") as? AircraftAnnotationView
+                ?? AircraftAnnotationView(annotation: annotation, reuseIdentifier: "aircraft")
             v.annotation = annotation
-            v.image = Self.aircraftImage
+            v.show(Self.aircraftImage)
             v.canShowCallout = false
             v.displayPriority = .required
             v.zPriority = .max
+            v.startGlow()
             turn(v)
             return v
         }
@@ -459,15 +460,83 @@ struct FlyMap: UIViewRepresentable {
 
         private static let aircraftImage: UIImage? = {
             guard let drawn = UIImage(named: "AircraftTop") else { return nil }
-            let w: CGFloat = 30, h = w * drawn.size.height / max(drawn.size.width, 1)
+            let w: CGFloat = 36, h = w * drawn.size.height / max(drawn.size.width, 1)
+            let plane = drawn.withTintColor(UIColor(Theme.blue), renderingMode: .alwaysTemplate)
             return UIGraphicsImageRenderer(size: CGSize(width: w, height: h)).image { _ in
                 let c = UIGraphicsGetCurrentContext()!
-                c.setShadow(offset: .zero, blur: 2.5, color: UIColor.white.withAlphaComponent(0.9).cgColor)
-                drawn.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+                c.setShadow(offset: .zero, blur: 2.5, color: UIColor.white.withAlphaComponent(0.95).cgColor)
+                plane.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
                 c.setShadow(offset: .zero, blur: 0, color: nil)   // the drawn outline again, crisp over its own halo
-                drawn.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+                plane.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
             }
         }()
+    }
+}
+
+/// The aircraft's position plane: blue, with a soft glow that pulses so it is
+/// easy to pick out on a busy chart.
+final class AircraftAnnotationView: MKAnnotationView {
+    private let glow = UIView()
+    private let plane = UIImageView()
+
+    override init(annotation: MKAnnotation?, reuseIdentifier: String?) {
+        super.init(annotation: annotation, reuseIdentifier: reuseIdentifier)
+        frame = CGRect(x: 0, y: 0, width: 64, height: 64)
+        backgroundColor = .clear
+        clipsToBounds = false
+
+        let gradient = CAGradientLayer()
+        gradient.frame = bounds
+        gradient.type = .radial
+        gradient.colors = [UIColor(Theme.blue).withAlphaComponent(0.6).cgColor, UIColor(Theme.blue).withAlphaComponent(0).cgColor]
+        gradient.locations = [0, 1]
+        gradient.startPoint = CGPoint(x: 0.5, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 1)
+        glow.frame = bounds
+        glow.isUserInteractionEnabled = false
+        glow.layer.addSublayer(gradient)
+        addSubview(glow)
+
+        plane.contentMode = .scaleAspectFit
+        plane.isUserInteractionEnabled = false
+        addSubview(plane)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glow.frame = bounds
+        glow.layer.sublayers?.first?.frame = glow.bounds
+        show(plane.image)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        startGlow()
+    }
+
+    func show(_ image: UIImage?) {
+        plane.image = image
+        guard let image, image.size.width > 0 else { plane.frame = .zero; return }
+        let w: CGFloat = 36
+        let h = w * image.size.height / image.size.width
+        plane.frame = CGRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2, width: w, height: h)
+    }
+
+    /// The glow is its own radial view inside the annotation: MapKit clips a
+    /// layer shadow outside the annotation's bounds, so a shadow glow never showed.
+    func startGlow() {
+        glow.layer.removeAnimation(forKey: "pulse")
+        glow.alpha = 0.8
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        pulse.fromValue = 0.25
+        pulse.toValue = 1.0
+        pulse.duration = 1.2
+        pulse.autoreverses = true
+        pulse.repeatCount = .infinity
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glow.layer.add(pulse, forKey: "pulse")
     }
 }
 
