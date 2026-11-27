@@ -149,9 +149,18 @@ struct RootView: View {
 
     private func headerButton(_ icon: String, _ label: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            // plain white on the navy bar: glass reads as a grey blob there
-            Image(systemName: icon).font(.system(size: 19, weight: .semibold)).foregroundStyle(.white)
-                .frame(width: 44, height: 44).contentShape(Rectangle())
+            // plain white on the navy bar: glass reads as a grey blob there.
+            // Both glyphs are drawn at one height: the share's up-arrow stretches its
+            // symbol taller than the gear, which left the two sitting at different
+            // visual heights across the header's middle.
+            Image(systemName: icon)
+                .resizable()
+                .fontWeight(.semibold)
+                .scaledToFit()
+                .frame(height: 19)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                .foregroundStyle(.white)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
