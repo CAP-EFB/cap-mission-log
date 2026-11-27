@@ -231,6 +231,8 @@ final class CapGridOverlay: MKTileOverlay {
                 }
             }
         }
-        result(anything ? image.pngData() : Data(), nil)
+        // MapKit draws a tile it is handed from the queue that asked for it only when
+        // the map next moves; hand it over on main so it appears as it is made.
+        DispatchQueue.main.async { result(anything ? image.pngData() : Data(), nil) }
     }
 }

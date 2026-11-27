@@ -301,6 +301,33 @@ struct SketchScreen: View {
     }
 }
 
+/// The box the page lives in. The canvas is put in when the box is first laid
+/// out in a window: on the Mac, `updateUIView` can run before the window exists,
+/// and the old one-shot show then found nowhere to draw and never asked again.
+final class SketchHostView: UIView {
+    var showPage: ((SketchHostView) -> Void)?
+    private var shownSize: CGSize = .zero
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        showWhenReady()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        showWhenReady()
+    }
+
+    private func showWhenReady() {
+        guard window != nil, bounds.width > 10, bounds.height > 10 else { return }
+        // the async show in updateUIView has usually done it already; this is only
+        // the first layout that arrived too late, or a real resize
+        guard bounds.size != shownSize || !subviews.contains(where: { $0 is PKCanvasView || $0 is MKMapView }) else { return }
+        shownSize = bounds.size
+        showPage?(self)
+    }
+}
+
 /// The page on screen: the chart (for a map page) with PencilKit over it.
 struct SketchHost: UIViewRepresentable {
     let log: Sortie
@@ -308,14 +335,14 @@ struct SketchHost: UIViewRepresentable {
     let model: SketchModel
     let controls: SketchControls
 
-    func makeUIView(context: Context) -> UIView {
-        let box = UIView()
+    func makeUIView(context: Context) -> SketchHostView {
+        let box = SketchHostView()
         box.backgroundColor = UIColor(red: 0.91, green: 0.93, blue: 0.95, alpha: 1)
         box.clipsToBounds = true
         return box
     }
 
-    func updateUIView(_ box: UIView, context: Context) {
+    func updateUIView(_ box: SketchHostView, context: Context) {
         let bar = box.subviews.compactMap { $0 as? SketchControlBar }.first ?? {
             let b = SketchControlBar(frame: box.bounds)
             b.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -323,9 +350,13 @@ struct SketchHost: UIViewRepresentable {
             return b
         }()
         bar.apply(controls)
-        DispatchQueue.main.async {
+        box.showPage = { [bar] box in
             show(in: box)
             box.bringSubviewToFront(bar)   // over the canvas and the map
+        }
+        DispatchQueue.main.async {
+            show(in: box)
+            box.bringSubviewToFront(bar)
         }
     }
 
@@ -468,7 +499,9 @@ final class PlainOverlay: MKTileOverlay {
                 g.move(to: CGPoint(x: 0, y: CGFloat(i) + 0.5)); g.addLine(to: CGPoint(x: 256, y: CGFloat(i) + 0.5)); g.strokePath()
             }
         }
-        result(img.pngData(), nil)
+        // MapKit draws a tile it is handed from the queue that asked for it only when
+        // the map next moves; hand it over on main so it appears as it is made.
+        DispatchQueue.main.async { result(img.pngData(), nil) }
     }
 }
 
