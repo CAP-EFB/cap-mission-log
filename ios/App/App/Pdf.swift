@@ -333,7 +333,7 @@ enum MissionPdf {
             ny += 2
             p.set(true, 7); p.text("CERTIFICATION", M, ny + 6)
             ny += 14
-            if let sig = Photos.image(log.s("signoff.signature")) { p.image(sig, M, ny, 180, 43) }
+            if let sig = Photos.image(log.s("signoff.signature")) { p.image(SignatureInk.onWhite(sig), M, ny, 180, 43) }
             p.lineColor = UIColor(white: 0.24, alpha: 1); p.lineWidth = 0.7
             p.line(M, ny + 50, M + 200, ny + 50); p.line(M + 220, ny + 50, M + 366, ny + 50)
             p.line(M + 376, ny + 50, M + 446, ny + 50); p.line(M + 456, ny + 50, p.W - M, ny + 50)

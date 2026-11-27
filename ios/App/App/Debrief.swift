@@ -287,6 +287,78 @@ final class SignatureBox: UIView {
     }
 }
 
+/// The ink of a stored signature, on the dark pad and on white paper.
+enum SignatureInk {
+    private static let context = CIContext(options: nil)
+
+    /// Whether the stored picture has a transparent background. The new pad's
+    /// signatures do; an older black-on-white signature does not.
+    static func transparent(_ image: UIImage) -> Bool {
+        guard let cg = image.cgImage, let data = cg.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return false }
+        let info = cg.alphaInfo
+        guard info == .first || info == .premultipliedFirst || info == .last || info == .premultipliedLast else { return false }
+        let bpp = max(cg.bitsPerPixel / 8, 1)
+        let alpha = info == .first || info == .premultipliedFirst ? 0 : bpp - 1
+        for gy in 0..<8 {
+            for gx in 0..<8 {
+                let x = gx * max(cg.width - 1, 0) / 7, y = gy * max(cg.height - 1, 0) / 7
+                if bytes[y * cg.bytesPerRow + x * bpp + alpha] < 250 { return true }
+            }
+        }
+        return false
+    }
+
+    /// The stored black-on-white signature, turned light for the dark screen.
+    static func inverted(_ image: UIImage) -> UIImage? {
+        guard let ci = CIImage(image: image) else { return nil }
+        let out = ci.applyingFilter("CIColorInvert")
+        guard let cg = context.createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    /// The image's shape filled white, its colour discarded.
+    static func white(_ image: UIImage) -> UIImage? {
+        guard let ci = CIImage(image: image) else { return nil }
+        let out = ci.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 1),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
+        ])
+        guard let cg = context.createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    /// The image's shape filled black, for paper.
+    static func black(_ image: UIImage) -> UIImage? {
+        guard let ci = CIImage(image: image) else { return nil }
+        let out = ci.applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 1)
+        ])
+        guard let cg = context.createCGImage(out, from: out.extent) else { return nil }
+        return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
+    }
+
+    /// How a stored signature is shown on the dark pad.
+    static func display(_ image: UIImage) -> UIImage? {
+        transparent(image) ? white(image) : inverted(image)
+    }
+
+    /// Black ink on white paper, whether the stored picture was black on white
+    /// or light ink on a transparent background.
+    static func onWhite(_ image: UIImage) -> UIImage {
+        guard transparent(image), let ink = black(image) else { return image }
+        return UIGraphicsImageRenderer(size: image.size).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: image.size))
+            ink.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+}
+
 /// A signature pad built for the cockpit: a black screen with light ink, so it
 /// does not flare at night. What is stored, and printed, stays black ink on
 /// white: an earlier signature is inverted for the screen, and new ink is turned
@@ -346,7 +418,6 @@ struct SignaturePad: UIViewRepresentable {
         var original: UIImage?
         var clearToken: Int
         private var work: DispatchWorkItem?
-        private static let ciContext = CIContext(options: nil)
         init(_ parent: SignaturePad) { self.parent = parent; clearToken = parent.clearToken }
 
         func load(_ dataURL: String) {
@@ -358,7 +429,7 @@ struct SignaturePad: UIViewRepresentable {
                 return
             }
             original = image
-            base?.image = Coordinator.inverted(image)
+            base?.image = SignatureInk.display(image)
         }
 
         /// The empty pad for the PDF: white, with the line to sign on.
@@ -389,14 +460,6 @@ struct SignaturePad: UIViewRepresentable {
             }
         }
 
-        /// The stored black-on-white signature, turned light for the dark screen.
-        static func inverted(_ image: UIImage) -> UIImage? {
-            guard let ci = CIImage(image: image) else { return nil }
-            let out = ci.applyingFilter("CIColorInvert")
-            guard let cg = ciContext.createCGImage(out, from: out.extent) else { return nil }
-            return UIImage(cgImage: cg, scale: image.scale, orientation: image.imageOrientation)
-        }
-
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
             guard !canvasView.drawing.strokes.isEmpty else { return }
             work?.cancel()
@@ -414,7 +477,7 @@ struct SignaturePad: UIViewRepresentable {
                 ctx.fill(CGRect(origin: .zero, size: size))
                 (original ?? Coordinator.line()).draw(in: CGRect(origin: .zero, size: size))
                 let ink = canvas.drawing.image(from: bounds, scale: max(size.width / max(bounds.width, 1), 1))
-                ink.withTintColor(.black, renderingMode: .alwaysTemplate).draw(in: CGRect(origin: .zero, size: size))
+                (SignatureInk.black(ink) ?? ink).draw(in: CGRect(origin: .zero, size: size))
             }
             guard let png = image.pngData() else { return }
             parent.changed("data:image/png;base64," + png.base64EncodedString())
