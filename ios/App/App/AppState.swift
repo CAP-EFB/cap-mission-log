@@ -371,7 +371,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .notes: return "Notes"
         case .sketch: return "Sketch"
         case .debrief: return "Debrief"
-        case .close: return "Close"
+        case .close: return "Sign-off"
         }
     }
     var icon: String {
@@ -382,7 +382,7 @@ enum AppTab: String, CaseIterable, Identifiable {
         case .notes: return "doc.text"
         case .sketch: return "pencil.tip"
         case .debrief: return "checkmark.circle"
-        case .close: return "lock"
+        case .close: return "signature"
         }
     }
 }
