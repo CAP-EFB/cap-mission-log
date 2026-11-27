@@ -392,6 +392,7 @@ struct FlyMap: UIViewRepresentable {
 
         // nothing to start from: the first GPS fix centres the map
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
+            if let plane = mapView.view(for: userLocation) { turn(plane) }
             guard !placed, let loc = userLocation.location else { return }
             placed = true
             if mapView.region.span.latitudeDelta > 5 {
@@ -422,7 +423,7 @@ struct FlyMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
-            guard !(annotation is MKUserLocation) else { return nil }
+            if annotation is MKUserLocation { return aircraftView(annotation, on: mapView) }
             if let av = annotation as? AviationPoint { return AviationLayer.view(av, mapView) }
             let v = mapView.dequeueReusableAnnotationView(withIdentifier: "pt") as? MKMarkerAnnotationView
                 ?? MKMarkerAnnotationView(annotation: annotation, reuseIdentifier: "pt")
@@ -433,6 +434,40 @@ struct FlyMap: UIViewRepresentable {
             v.displayPriority = .required
             return v
         }
+
+        /// Where the iPad is, shown where its own blue dot was: the supplied top-view
+        /// Cessna, kept above the map's detail with a white halo so it reads on both
+        /// the dark and light charts.
+        private func aircraftView(_ annotation: MKAnnotation, on map: MKMapView) -> MKAnnotationView {
+            let v = map.dequeueReusableAnnotationView(withIdentifier: "aircraft") ?? MKAnnotationView(annotation: annotation, reuseIdentifier: "aircraft")
+            v.annotation = annotation
+            v.image = Self.aircraftImage
+            v.canShowCallout = false
+            v.displayPriority = .required
+            v.zPriority = .max
+            turn(v)
+            return v
+        }
+
+        /// The plane points where the aircraft is flying: its course, when the fix carries one.
+        private func turn(_ plane: MKAnnotationView) {
+            let course = (plane.annotation as? MKUserLocation)?.location?.course ?? -1
+            plane.transform = course.isFinite && course >= 0
+                ? CGAffineTransform(rotationAngle: CGFloat(course) * .pi / 180)
+                : .identity
+        }
+
+        private static let aircraftImage: UIImage? = {
+            guard let drawn = UIImage(named: "AircraftTop") else { return nil }
+            let w: CGFloat = 30, h = w * drawn.size.height / max(drawn.size.width, 1)
+            return UIGraphicsImageRenderer(size: CGSize(width: w, height: h)).image { _ in
+                let c = UIGraphicsGetCurrentContext()!
+                c.setShadow(offset: .zero, blur: 2.5, color: UIColor.white.withAlphaComponent(0.9).cgColor)
+                drawn.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+                c.setShadow(offset: .zero, blur: 0, color: nil)   // the drawn outline again, crisp over its own halo
+                drawn.draw(in: CGRect(x: 0, y: 0, width: w, height: h))
+            }
+        }()
     }
 }
 
