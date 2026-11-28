@@ -86,7 +86,7 @@ struct RootView: View {
         let log = app.activeSortie
         return HStack(spacing: 12) {
             Button { tab = .missions } label: {
-                Image("Logo").resizable().scaledToFit().frame(height: 34)
+                Image("Logo").resizable().scaledToFit().frame(height: 42)
             }
             .accessibilityLabel("All missions")
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30)
