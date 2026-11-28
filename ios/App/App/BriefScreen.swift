@@ -657,9 +657,9 @@ struct BriefScreen: View {
     private func sectionIcon(_ s: BriefSection) -> some View {
         let current = s.key == model.current
         return Image(systemName: s.icon)
-            .font(.system(size: 12, weight: .semibold))
+            .font(.system(size: 18, weight: .semibold))
             .foregroundStyle(current ? c.blue : c.muted)
-            .frame(width: 24, height: 24)
+            .frame(width: 34, height: 34)
             .background(current ? c.blueSoft : Color.clear, in: Circle())
     }
 
