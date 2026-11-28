@@ -628,7 +628,8 @@ struct FlyScreen: View {
 
     private func rail(_ log: Sortie) -> some View {
         let next = Checkpoints.next(log)
-        return VStack(alignment: .trailing, spacing: 8) {
+        let columns = Array(repeating: GridItem(.fixed(84), spacing: 8), count: 3)
+        return LazyVGrid(columns: columns, spacing: 8) {
             ForEach(Checkpoints.quick, id: \.kind) { q in
                 let entry = Checkpoints.entry(log, kind: q.kind)
                 let done = !Util.str(entry?["time"]).isEmpty
@@ -653,17 +654,14 @@ struct FlyScreen: View {
         }
     }
 
+    /// A square logging tile: icon, label, and the time or count under it.
     private func railLabel(_ label: String, _ icon: String, time: String?, next: Bool, done: Bool) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 15, weight: .semibold)).frame(width: 20)
-            VStack(alignment: .leading, spacing: 0) {
-                Text(label).font(.subheadline.weight(.semibold))
-                if let time { Text(time).font(.caption.monospacedDigit()).opacity(0.8) }
-            }
-            Spacer(minLength: 0)
+        VStack(spacing: 2) {
+            Image(systemName: icon).font(.system(size: 20, weight: .semibold))
+            Text(label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            if let time { Text(time).font(.caption2.monospacedDigit()).opacity(0.8) }
         }
-        .frame(width: 168, alignment: .leading)
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .frame(width: 84, height: 84)
         // the next checkpoint in the app's blue, those done in green, the rest clear glass
         .glass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), tint: next ? Theme.blue : done ? Theme.green.opacity(0.7) : nil, interactive: true)
         .foregroundStyle(.white)
