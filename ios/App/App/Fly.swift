@@ -628,42 +628,43 @@ struct FlyScreen: View {
 
     private func rail(_ log: Sortie) -> some View {
         let next = Checkpoints.next(log)
-        let columns = Array(repeating: GridItem(.fixed(84), spacing: 8), count: 3)
-        return LazyVGrid(columns: columns, spacing: 8) {
-            ForEach(Checkpoints.quick, id: \.kind) { q in
-                let entry = Checkpoints.entry(log, kind: q.kind)
-                let done = !Util.str(entry?["time"]).isEmpty
-                Button {
-                    if let entry { editing = EntryEdit(id: Util.str(entry["id"]), entryId: Util.str(entry["id"])) }
-                    else if let id = app.stampCheckpoint(q), (app.setting("hobbsPrompt") as? Bool) ?? true { hobbsFor = id }
-                } label: {
-                    railLabel(q.label, q.icon, time: done ? Zulu.fmt(Util.str(entry?["time"])) : nil, next: q.kind == next?.kind, done: done)
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 8) {
+                ForEach(Checkpoints.quick, id: \.kind) { q in
+                    let entry = Checkpoints.entry(log, kind: q.kind)
+                    let done = !Util.str(entry?["time"]).isEmpty
+                    Button {
+                        if let entry { editing = EntryEdit(id: Util.str(entry["id"]), entryId: Util.str(entry["id"])) }
+                        else if let id = app.stampCheckpoint(q), (app.setting("hobbsPrompt") as? Bool) ?? true { hobbsFor = id }
+                    } label: {
+                        railLabel(q.label, q.icon, time: done ? Zulu.fmt(Util.str(entry?["time"])) : nil, next: q.kind == next?.kind, done: done)
+                    }
+                    .glassTile(prominent: q.kind == next?.kind, tint: done ? Theme.green : nil)
+                    .popover(isPresented: Binding(get: { hobbsFor != nil && Util.str(Checkpoints.entry(log, kind: q.kind)?["id"]) == hobbsFor },
+                                                  set: { if !$0 { hobbsFor = nil } }), arrowEdge: .trailing) {
+                        if let id = hobbsFor { HobbsKeypad(entryId: id, dark: dark) { hobbsFor = nil } }
+                    }
                 }
-                .buttonStyle(.plain)
-                .popover(isPresented: Binding(get: { hobbsFor != nil && Util.str(Checkpoints.entry(log, kind: q.kind)?["id"]) == hobbsFor },
-                                              set: { if !$0 { hobbsFor = nil } }), arrowEdge: .trailing) {
-                    if let id = hobbsFor { HobbsKeypad(entryId: id, dark: dark) { hobbsFor = nil } }
+                Button { editing = EntryEdit(id: "new", entryId: nil) } label: { railLabel("+ Checkpoint", "flag", time: nil, next: false, done: false) }
+                    .glassTile()
+                Button { if let id = app.addObservation() { observing = id } } label: {
+                    railLabel("+ Observation", "eye", time: log.observations.isEmpty ? nil : "\(log.observations.count)", next: false, done: false)
                 }
+                .glassTile()
             }
-            Button { editing = EntryEdit(id: "new", entryId: nil) } label: { railLabel("+ Checkpoint", "flag", time: nil, next: false, done: false) }
-                .buttonStyle(.plain)
-            Button { if let id = app.addObservation() { observing = id } } label: {
-                railLabel("+ Observation", "eye", time: log.observations.isEmpty ? nil : "\(log.observations.count)", next: false, done: false)
-            }
-            .buttonStyle(.plain)
         }
+        .frame(width: 92)
+        .padding(.bottom, 148)   // clear of the bottom bar and the tab bar
     }
 
     /// A square logging tile: icon, label, and the time or count under it.
     private func railLabel(_ label: String, _ icon: String, time: String?, next: Bool, done: Bool) -> some View {
         VStack(spacing: 2) {
             Image(systemName: icon).font(.system(size: 20, weight: .semibold))
-            Text(label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-            if let time { Text(time).font(.caption2.monospacedDigit()).opacity(0.8) }
+            Text(label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(time ?? " ").font(.caption2.monospacedDigit()).opacity(time == nil ? 0 : 0.8)
         }
-        .frame(width: 84, height: 84)
-        // the next checkpoint in the app's blue, those done in green, the rest clear glass
-        .glass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), tint: next ? Theme.blue : done ? Theme.green.opacity(0.7) : nil, interactive: true)
+        .frame(width: 69, height: 76)
         .foregroundStyle(.white)
         .environment(\.colorScheme, .dark)
     }

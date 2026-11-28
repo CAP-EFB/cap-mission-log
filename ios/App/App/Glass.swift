@@ -61,6 +61,29 @@ extension View {
         return g
     }
 
+    /// Apple's own glass button, shaped for a square tile (iOS 26); before that, a bordered square.
+    @ViewBuilder
+    func glassTile(prominent: Bool = false, tint: Color? = nil) -> some View {
+        if #available(iOS 26.0, *) {
+            if prominent {
+                self.buttonStyle(.glassProminent).buttonBorderShape(.roundedRectangle)
+                    .tint(tint ?? Theme.blue)
+            } else if let tint {
+                self.buttonStyle(.glass).buttonBorderShape(.roundedRectangle).tint(tint)
+            } else {
+                self.buttonStyle(.glass).buttonBorderShape(.roundedRectangle)
+            }
+        } else {
+            if prominent {
+                self.buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle)
+                    .tint(tint ?? Theme.blue)
+            } else {
+                self.buttonStyle(.bordered).buttonBorderShape(.roundedRectangle)
+                    .tint(tint ?? Theme.blue)
+            }
+        }
+    }
+
     /// The app's buttons: clear glass, or glass tinted the app's blue for the main action of a screen.
     @ViewBuilder
     func glassButton(prominent: Bool = false, tint: Color = Theme.blue) -> some View {
