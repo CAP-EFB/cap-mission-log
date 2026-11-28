@@ -615,6 +615,7 @@ struct BriefScreen: View {
                                         .font(.caption).foregroundStyle(c.muted).lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
+                                if model.showsDone && model.isDone(s.key) { doneCheck }
                             }
                             .padding(.horizontal, 10).padding(.vertical, 9)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -652,15 +653,23 @@ struct BriefScreen: View {
         .frame(width: 24, height: 24)
     }
 
-    /// The section's own symbol on the Debrief, green once it is marked done.
+    /// The section's own symbol; the done check sits at the row's trailing edge.
     private func sectionIcon(_ s: BriefSection) -> some View {
-        let done = model.isDone(s.key)
         let current = s.key == model.current
         return Image(systemName: s.icon)
             .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(done ? Color.white : (current ? c.blue : c.muted))
+            .foregroundStyle(current ? c.blue : c.muted)
             .frame(width: 24, height: 24)
-            .background(done ? c.green : (current ? c.blueSoft : Color.clear), in: Circle())
+            .background(current ? c.blueSoft : Color.clear, in: Circle())
+    }
+
+    /// A green tick at the end of a debrief section that has been marked done.
+    private var doneCheck: some View {
+        ZStack {
+            Circle().fill(c.green)
+            Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white)
+        }
+        .frame(width: 22, height: 22)
     }
 
     // MARK: detail

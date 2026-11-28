@@ -106,7 +106,7 @@ enum DebriefCatalog {
                     sar("total", "Total sortie time", .numbersAndPunctuation, nil, .none)
                 ])
             ]),
-            BriefSection(key: "effectiveness", title: "Search effectiveness", icon: "star", groups: [
+            BriefSection(key: "effectiveness", title: "Search effectiveness", icon: "chart.bar", groups: [
                 BriefGroup(id: "eff", title: "CAPF 104a · crew remarks", rows: [
                     .choice(path: "sar.effectiveness", label: "Effectiveness", options: Lists.sarRatings),
                     .choice(path: "sar.effectivenessScore", label: "Effectiveness score", options: Lists.sarScores),
