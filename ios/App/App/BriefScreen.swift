@@ -679,51 +679,64 @@ struct BriefScreen: View {
         let s = sections[i]
         let prev = i > 0 ? sections[i - 1] : nil
         let next = i + 1 < sections.count ? sections[i + 1] : nil
-        return Form {
-            ForEach(s.groups) { g in
-                Section {
-                    ForEach(Array(g.rows.enumerated()), id: \.offset) { _, r in row(r) }
-                } header: {
-                    if let t = g.title { Text(t) }
-                } footer: {
-                    if let f = g.footer { Text(f) }
-                }
-                .listRowBackground(c.card)
-            }
-            Section {
-                HStack(spacing: 12) {
-                    if let p = prev {
-                        Button { focus = nil; model.go(p.key) } label: { Label(p.title, systemImage: "chevron.left").lineLimit(1) }
-                            .glassButton()
-                    }
+        return VStack(spacing: 0) {
+            if model.showsDone {
+                HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    if model.showsDone {
-                        let done = model.isDone(s.key)
-                        Button {
-                            focus = nil
-                            model.markDone(s.key, next: next?.key)
-                        } label: {
-                            Label(done ? "Done" : "Mark Done", systemImage: done ? "checkmark.circle.fill" : "checkmark")
-                                .lineLimit(1)
-                        }
-                        .glassButton(prominent: true, tint: done ? c.green : Theme.blue)
-                    } else if let n = next {
-                        Button { focus = nil; model.go(n.key) } label: {
-                            HStack(spacing: 6) { Text("Next: " + n.title).lineLimit(1); Image(systemName: "chevron.right") }
-                        }
-                        .glassButton(prominent: true)
+                    let done = model.isDone(s.key)
+                    Button {
+                        focus = nil
+                        model.markDone(s.key, next: next?.key)
+                    } label: {
+                        Label(done ? "Done" : "Mark Done", systemImage: done ? "checkmark.circle.fill" : "checkmark")
+                            .lineLimit(1)
                     }
+                    .glassButton(prominent: true, tint: done ? c.green : Theme.blue)
+                    .controlSize(.regular)
                 }
-                .font(.body.weight(.semibold))
-                .controlSize(.large)
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
+                .padding(.bottom, 8)
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
+            Form {
+                ForEach(s.groups) { g in
+                    Section {
+                        ForEach(Array(g.rows.enumerated()), id: \.offset) { _, r in row(r) }
+                    } header: {
+                        if let t = g.title { Text(t) }
+                    } footer: {
+                        if let f = g.footer { Text(f) }
+                    }
+                    .listRowBackground(c.card)
+                }
+                if !model.showsDone {
+                    Section {
+                        HStack(spacing: 12) {
+                            if let p = prev {
+                                Button { focus = nil; model.go(p.key) } label: { Label(p.title, systemImage: "chevron.left").lineLimit(1) }
+                                    .glassButton()
+                            }
+                            Spacer(minLength: 0)
+                            if let n = next {
+                                Button { focus = nil; model.go(n.key) } label: {
+                                    HStack(spacing: 6) { Text("Next: " + n.title).lineLimit(1); Image(systemName: "chevron.right") }
+                                }
+                                .glassButton(prominent: true)
+                            }
+                        }
+                        .font(.body.weight(.semibold))
+                        .controlSize(.large)
+                    }
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+            .clearOfTabBar()
+            .id(s.key)
         }
-        .scrollContentBackground(.hidden)
-        .scrollDismissesKeyboard(.interactively)
-        .clearOfTabBar()
-        .id(s.key)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     @ViewBuilder private func row(_ r: BriefRow) -> some View {
