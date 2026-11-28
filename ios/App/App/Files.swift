@@ -267,8 +267,9 @@ enum Exports {
         Toaster.shared.show("CSV ready")
     }
 
-    static func gpx() {
-        guard let log = AppState.shared.activeSortie, !log.track.isEmpty else { return }
+    static func gpx(_ log: Sortie? = nil) {
+        guard let log = log ?? AppState.shared.activeSortie else { Toaster.shared.show("Open a sortie first"); return }
+        guard !log.track.isEmpty else { Toaster.shared.show("This sortie has no flight track to save"); return }
         let iso = ISO8601DateFormatter()
         iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let pts = log.track.filter { $0.count >= 3 }.map { p -> String in
@@ -289,7 +290,8 @@ enum Exports {
         </gpx>
 
         """
-        Share.file(Share.name("gpx"), Data(xml.utf8))
+        Share.file(Share.name("gpx", log: log), Data(xml.utf8))
+        Toaster.shared.show("GPX ready · choose Save to Files")
     }
 }
 

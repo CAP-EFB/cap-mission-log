@@ -336,6 +336,10 @@ struct RootView: View {
         #if DEBUG
         // "-tab debrief" opens a tab at launch (for checking screens on the simulator)
         if let start = UserDefaults.standard.string(forKey: "tab"), let t = AppTab(rawValue: start) { tab = t }
+        // "-simulate YES" opens the active sortie's practice replay
+        if UserDefaults.standard.bool(forKey: "simulate"), let log = app.activeSortie, !log.track.isEmpty {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { SimulationLauncher.present(log, practice: true) }
+        }
         #endif
         missionsModel.send = { act, id in Actions.missions(act, id, open: { tab = $0 }) }
         brief.send = { data in
@@ -414,7 +418,7 @@ enum Adapters {
                         aircraft: [s.s("aircraft"), s.s("callsign")].filter { !$0.isEmpty }.joined(separator: " · "),
                         times: times, crew: s.crewInOrder.map { Util.trimmed($0["name"]) }.filter { !$0.isEmpty }.joined(separator: ", "),
                         status: s.status, next: app.stage(s).label, logged: s.entries.count + s.observations.count,
-                        current: s.id == app.activeId && id == app.activeMissionId)
+                        current: s.id == app.activeId && id == app.activeMissionId, hasTrack: !s.track.isEmpty)
                 })
         })
     }
@@ -554,6 +558,15 @@ enum Actions {
         case "addMission": Forms.addMission()
         case "addSortie": Forms.addSortie(id)
         case "missionDetails": Forms.missionDetails(id)
+        case "saveGpx":
+            guard let log = app.logs.first(where: { $0.id == id }) else { return }
+            Exports.gpx(log)
+        case "replaySortie":
+            guard let log = app.logs.first(where: { $0.id == id }) else { return }
+            SimulationLauncher.present(log, practice: false)
+        case "simulateSortie":
+            guard let log = app.logs.first(where: { $0.id == id }) else { return }
+            SimulationLauncher.present(log, practice: true)
         case "toggleClosed":
             let closed = !((app.mission(id)?["closed"] as? Bool) ?? false)
             app.setMissionClosed(id, closed)

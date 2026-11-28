@@ -243,6 +243,17 @@ struct CameraPicker: UIViewControllerRepresentable {
 
 // MARK: - The map
 
+/// A position on the recorded track while a flight is replayed.
+struct SimulatedPosition {
+    let coordinate: CLLocationCoordinate2D
+    let course: Double
+}
+
+final class SimulatedPoint: NSObject, MKAnnotation {
+    @objc dynamic var coordinate: CLLocationCoordinate2D
+    init(_ coordinate: CLLocationCoordinate2D) { self.coordinate = coordinate; super.init() }
+}
+
 final class FlyMapModel: ObservableObject {
     weak var map: MKMapView?
     var followed = false
@@ -268,13 +279,14 @@ struct FlyMap: UIViewRepresentable {
     let log: Sortie
     let layer: ChartLayer
     let model: FlyMapModel
+    var simulated: SimulatedPosition? = nil
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> MKMapView {
         let map = MKMapView()
         map.delegate = context.coordinator
-        map.showsUserLocation = true
+        map.showsUserLocation = simulated == nil
         map.showsCompass = true
         map.isPitchEnabled = false
         map.pointOfInterestFilter = .excludingAll
@@ -284,11 +296,27 @@ struct FlyMap: UIViewRepresentable {
         else if let f = LocationService.shared.fresh {
             map.setRegion(MKCoordinateRegion(center: .init(latitude: f.lat, longitude: f.lon), latitudinalMeters: 60000, longitudinalMeters: 60000), animated: false)
         }
+        if let simulated {
+            let point = SimulatedPoint(simulated.coordinate)
+            context.coordinator.simPoint = point
+            context.coordinator.simCourse = simulated.course
+            map.addAnnotation(point)
+            if let rect = FlyMap.trackRect(log) {
+                map.setVisibleMapRect(rect, edgePadding: UIEdgeInsets(top: 90, left: 20, bottom: 190, right: 110), animated: false)
+            }
+        }
         return map
     }
 
     func updateUIView(_ map: MKMapView, context: Context) {
         model.map = map
+        if let simulated, let point = context.coordinator.simPoint {
+            context.coordinator.simCourse = simulated.course
+            point.coordinate = simulated.coordinate
+            if let view = map.view(for: point) {
+                view.transform = CGAffineTransform(rotationAngle: CGFloat(simulated.course) * .pi / 180)
+            }
+        }
         let c = context.coordinator
         if c.layer != layer {
             c.layer = layer
@@ -302,7 +330,7 @@ struct FlyMap: UIViewRepresentable {
         if c.drawn != key {
             c.drawn = key
             map.overlays.filter { !($0 is ChartOverlay || $0 is CapGridOverlay || $0 is AirspaceShape) }.forEach { map.removeOverlay($0) }
-            map.removeAnnotations(map.annotations.filter { !($0 is MKUserLocation || $0 is AviationPoint) })
+            map.removeAnnotations(map.annotations.filter { !($0 is MKUserLocation || $0 is AviationPoint || $0 is SimulatedPoint) })
             FlyMap.draw(log, on: map)
         }
     }
@@ -320,6 +348,16 @@ struct FlyMap: UIViewRepresentable {
 
     static func corners(_ log: Sortie) -> [CLLocationCoordinate2D] {
         ["nw", "ne", "se", "sw"].compactMap { point(log.s("sar.corners.\($0).lat"), log.s("sar.corners.\($0).lon")) }
+    }
+
+    static func trackRect(_ log: Sortie) -> MKMapRect? {
+        let t = log.track.filter { $0.count >= 3 }
+        guard t.count > 1 else { return nil }
+        let points = t.map { MKMapPoint(CLLocationCoordinate2D(latitude: $0[1], longitude: $0[2])) }
+        let xs = points.map(\.x), ys = points.map(\.y)
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return nil }
+        let w = max(maxX - minX, 100), h = max(maxY - minY, 100)
+        return MKMapRect(x: minX - w * 0.1, y: minY - h * 0.1, width: w * 1.2, height: h * 1.2)
     }
 
     static func startRegion(_ log: Sortie) -> MKCoordinateRegion? {
@@ -389,6 +427,8 @@ struct FlyMap: UIViewRepresentable {
         }
         var drawn = ""
         var placed = false
+        var simPoint: SimulatedPoint?
+        var simCourse: Double = 0
 
         // nothing to start from: the first GPS fix centres the map
         func mapView(_ mapView: MKMapView, didUpdate userLocation: MKUserLocation) {
@@ -423,6 +463,18 @@ struct FlyMap: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MKMapView, viewFor annotation: MKAnnotation) -> MKAnnotationView? {
+            if let point = annotation as? SimulatedPoint, point === simPoint {
+                let v = mapView.dequeueReusableAnnotationView(withIdentifier: "sim") as? AircraftAnnotationView
+                    ?? AircraftAnnotationView(annotation: annotation, reuseIdentifier: "sim")
+                v.annotation = annotation
+                v.show(Self.aircraftImage)
+                v.canShowCallout = false
+                v.displayPriority = .required
+                v.zPriority = .max
+                v.startGlow()
+                v.transform = CGAffineTransform(rotationAngle: CGFloat(simCourse) * .pi / 180)
+                return v
+            }
             if annotation is MKUserLocation { return aircraftView(annotation, on: mapView) }
             if let av = annotation as? AviationPoint { return AviationLayer.view(av, mapView) }
             let v = mapView.dequeueReusableAnnotationView(withIdentifier: "pt") as? MKMarkerAnnotationView

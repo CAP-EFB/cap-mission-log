@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		4D4C0A010000000000000020 /* Simulation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000001F /* Simulation.swift */; };
 		4D4C0A01000000000000F00E /* CrewSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F00D /* CrewSync.swift */; };
 		4D4C0A01000000000000F00C /* Meters.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F00B /* Meters.swift */; };
 		4D4C0A01000000000000F00A /* Glass.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D4C0A01000000000000F009 /* Glass.swift */; };
@@ -63,6 +64,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		4D4C0A01000000000000001F /* Simulation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Simulation.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F00D /* CrewSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrewSync.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F00B /* Meters.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Meters.swift; sourceTree = "<group>"; };
 		4D4C0A01000000000000F009 /* Glass.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Glass.swift; sourceTree = "<group>"; };
@@ -166,6 +168,7 @@
 				4D4C0A010000000000000019 /* Sketch.swift */,
 				4D4C0A010000000000000017 /* Services.swift */,
 				4D4C0A010000000000000015 /* Fly.swift */,
+				4D4C0A01000000000000001F /* Simulation.swift */,
 				4D4C0A010000000000000013 /* Charts.swift */,
 				4D4C0A010000000000000011 /* Notes.swift */,
 				4D4C0A01000000000000000F /* Location.swift */,
@@ -315,6 +318,7 @@
 				4D4C0A01000000000000001A /* Sketch.swift in Sources */,
 				4D4C0A010000000000000018 /* Services.swift in Sources */,
 				4D4C0A010000000000000016 /* Fly.swift in Sources */,
+				4D4C0A010000000000000020 /* Simulation.swift in Sources */,
 				4D4C0A010000000000000014 /* Charts.swift in Sources */,
 				4D4C0A010000000000000012 /* Notes.swift in Sources */,
 				4D4C0A010000000000000010 /* Location.swift in Sources */,

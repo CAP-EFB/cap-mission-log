@@ -855,6 +855,7 @@ struct MissionsData: Decodable {
         let id, label, type, aircraft, times, crew, status, next: String
         let logged: Int
         let current: Bool
+        var hasTrack = false
     }
     struct Mission: Decodable, Identifiable, Hashable {
         let id, number, name, symbol, date, hobbs: String
@@ -1232,34 +1233,56 @@ struct MissionsScreen: View {
     }
 
     @ViewBuilder private func sortieRow(_ s: MissionsData.Sortie, in m: MissionsData.Mission) -> some View {
-        // a tap makes the sortie current; Open (on the card, or long-press) goes into it
-        Button { if !s.current { model.send("selectSortie", s.id) } } label: {
-            HStack(spacing: 12) {
-                statusIcon(s.status, size: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(s.label).font(.body.weight(.semibold)).foregroundStyle(c.text)
-                        if s.current { currentTag() }
-                        if !s.status.isEmpty {
-                            Text(s.status).font(.caption2.weight(.bold))
-                                .padding(.horizontal, 7).padding(.vertical, 2)
-                                .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
-                                .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+        // a tap makes the sortie current; the ellipsis opens its replay and file actions
+        HStack(spacing: 6) {
+            Button { if !s.current { model.send("selectSortie", s.id) } } label: {
+                HStack(spacing: 12) {
+                    statusIcon(s.status, size: 34)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(s.label).font(.body.weight(.semibold)).foregroundStyle(c.text)
+                            if s.current { currentTag() }
+                            if !s.status.isEmpty {
+                                Text(s.status).font(.caption2.weight(.bold))
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
+                                    .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+                            }
+                        }
+                        Text(sortieLine(s).isEmpty ? "Not flown yet" : sortieLine(s))
+                            .font(.subheadline).foregroundStyle(c.muted).lineLimit(1)
+                        let more = [s.logged > 0 ? "\(s.logged) logged" : "", s.crew].filter { !$0.isEmpty }.joined(separator: " · ")
+                        if !more.isEmpty {
+                            Text(more).font(.caption).foregroundStyle(c.muted.opacity(0.85)).lineLimit(1)
                         }
                     }
-                    Text(sortieLine(s).isEmpty ? "Not flown yet" : sortieLine(s))
-                        .font(.subheadline).foregroundStyle(c.muted).lineLimit(1)
-                    let more = [s.logged > 0 ? "\(s.logged) logged" : "", s.crew].filter { !$0.isEmpty }.joined(separator: " · ")
-                    if !more.isEmpty {
-                        Text(more).font(.caption).foregroundStyle(c.muted.opacity(0.85)).lineLimit(1)
-                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .padding(.vertical, 3)
+                .contentShape(Rectangle())
             }
-            .padding(.vertical, 3)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            Menu {
+                Button { model.send("openSortie", s.id) } label: { Label("Open", systemImage: "arrow.right.circle") }
+                if !m.closed {
+                    Button { model.send("copySortie", s.id) } label: { Label("Copy sortie", systemImage: "doc.on.doc") }
+                }
+                Divider()
+                Button { model.send("replaySortie", s.id) } label: { Label("Replay flight", systemImage: "play.circle") }
+                    .disabled(!s.hasTrack)
+                Button { model.send("simulateSortie", s.id) } label: { Label("Practice logging", systemImage: "graduationcap") }
+                    .disabled(!s.hasTrack)
+                Button { model.send("saveGpx", s.id) } label: { Label("Save GPX", systemImage: "square.and.arrow.down") }
+                    .disabled(!s.hasTrack)
+                Divider()
+                Button(role: .destructive) { deleting = s } label: { Label("Delete sortie", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis").font(.headline).foregroundStyle(c.muted)
+                    .frame(width: 34, height: 34).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Sortie actions")
         }
-        .buttonStyle(.plain)
         .listRowBackground(s.current ? c.blueSoft : c.card)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button(role: .destructive) { deleting = s } label: { Label("Delete", systemImage: "trash") }
@@ -1271,6 +1294,11 @@ struct MissionsScreen: View {
             Button { model.send("openSortie", s.id) } label: { Label("Open", systemImage: "arrow.right.circle") }
             if !m.closed {
                 Button { model.send("copySortie", s.id) } label: { Label("Copy sortie", systemImage: "doc.on.doc") }
+            }
+            if s.hasTrack {
+                Button { model.send("replaySortie", s.id) } label: { Label("Replay flight", systemImage: "play.circle") }
+                Button { model.send("simulateSortie", s.id) } label: { Label("Practice logging", systemImage: "graduationcap") }
+                Button { model.send("saveGpx", s.id) } label: { Label("Save GPX", systemImage: "square.and.arrow.down") }
             }
             Divider()
             Button(role: .destructive) { deleting = s } label: { Label("Delete sortie", systemImage: "trash") }
