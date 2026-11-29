@@ -728,6 +728,7 @@ struct BriefScreen: View {
             if model.showsDone {
                 markDoneFAB(s, next: next)
                     .padding(.trailing, 20)
+                    .padding(.bottom, 24)
                     .aboveTabBar()
             }
         }
