@@ -488,6 +488,11 @@ final class BriefModel: ObservableObject {
         if let next { go(next) } else { flash("\(title) complete") }
     }
 
+    /// Take a section back off the done list.
+    func markNotDone(_ key: String) {
+        set(donePath + "." + key, false)
+    }
+
     /// Actions done here (lists, copying entry to exit); the rest go to the shell.
     func action(_ name: String, _ arg: String) {
         switch name {
@@ -684,15 +689,27 @@ struct BriefScreen: View {
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
                     let done = model.isDone(s.key)
-                    Button {
-                        focus = nil
-                        model.markDone(s.key, next: next?.key)
-                    } label: {
-                        Label(done ? "Done" : "Mark Done", systemImage: done ? "checkmark.circle.fill" : "checkmark")
-                            .lineLimit(1)
+                    if done {
+                        Button {
+                            focus = nil
+                            model.markNotDone(s.key)
+                        } label: {
+                            Label("Unmark Done", systemImage: "arrow.uturn.backward")
+                                .lineLimit(1)
+                        }
+                        .glassButton(tint: c.green)
+                        .controlSize(.regular)
+                    } else {
+                        Button {
+                            focus = nil
+                            model.markDone(s.key, next: next?.key)
+                        } label: {
+                            Label("Mark Done", systemImage: "checkmark")
+                                .lineLimit(1)
+                        }
+                        .glassButton(prominent: true, tint: Theme.blue)
+                        .controlSize(.regular)
                     }
-                    .glassButton(prominent: true, tint: done ? c.green : Theme.blue)
-                    .controlSize(.regular)
                 }
                 .padding(.horizontal, 4)
                 .padding(.top, 2)
