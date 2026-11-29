@@ -685,36 +685,6 @@ struct BriefScreen: View {
         let prev = i > 0 ? sections[i - 1] : nil
         let next = i + 1 < sections.count ? sections[i + 1] : nil
         return VStack(spacing: 0) {
-            if model.showsDone {
-                HStack(spacing: 8) {
-                    Spacer(minLength: 0)
-                    let done = model.isDone(s.key)
-                    if done {
-                        Button {
-                            focus = nil
-                            model.markNotDone(s.key)
-                        } label: {
-                            Label("Unmark Done", systemImage: "arrow.uturn.backward")
-                                .lineLimit(1)
-                        }
-                        .glassButton(tint: c.green)
-                        .controlSize(.regular)
-                    } else {
-                        Button {
-                            focus = nil
-                            model.markDone(s.key, next: next?.key)
-                        } label: {
-                            Label("Mark Done", systemImage: "checkmark")
-                                .lineLimit(1)
-                        }
-                        .glassButton(prominent: true, tint: Theme.blue)
-                        .controlSize(.regular)
-                    }
-                }
-                .padding(.horizontal, 4)
-                .padding(.top, 2)
-                .padding(.bottom, 8)
-            }
             Form {
                 ForEach(s.groups) { g in
                     Section {
@@ -754,6 +724,32 @@ struct BriefScreen: View {
             .id(s.key)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottomTrailing) {
+            if model.showsDone {
+                markDoneFAB(s, next: next)
+                    .padding(.trailing, 20)
+                    .aboveTabBar()
+            }
+        }
+    }
+
+    /// The Debrief's floating action: a clear glass circle with the check (or the
+    /// undo arrow once the section is done).
+    private func markDoneFAB(_ s: BriefSection, next: BriefSection?) -> some View {
+        let done = model.isDone(s.key)
+        return Button {
+            focus = nil
+            if done { model.markNotDone(s.key) } else { model.markDone(s.key, next: next?.key) }
+        } label: {
+            Image(systemName: done ? "arrow.uturn.backward" : "checkmark")
+                .font(.system(size: 22, weight: .bold))
+                .foregroundStyle(done ? c.green : .white)
+                .frame(width: 56, height: 56)
+                .glass(in: Circle(), interactive: true)
+                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(done ? "Unmark Done" : "Mark Done")
     }
 
     @ViewBuilder private func row(_ r: BriefRow) -> some View {
