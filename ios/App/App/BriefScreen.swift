@@ -482,15 +482,9 @@ final class BriefModel: ObservableObject {
 
     func isDone(_ key: String) -> Bool { doc.bool(donePath + "." + key) }
 
-    /// A section is finished: keep that, and go on to the next one.
-    func markDone(_ key: String, next: String?) {
-        set(donePath + "." + key, true)
-        if let next { go(next) } else { flash("\(title) complete") }
-    }
-
-    /// Take a section back off the done list.
-    func markNotDone(_ key: String) {
-        set(donePath + "." + key, false)
+    /// The checkbox on the Debrief: done or not done, without leaving the section.
+    func toggleDone(_ key: String) {
+        set(donePath + "." + key, !isDone(key))
     }
 
     /// Actions done here (lists, copying entry to exit); the rest go to the shell.
@@ -726,7 +720,7 @@ struct BriefScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottomTrailing) {
             if model.showsDone {
-                markDoneFAB(s, next: next)
+                markDoneFAB(s)
                     .padding(.trailing, 20)
                     .padding(.bottom, 24)
                     .aboveTabBar()
@@ -734,16 +728,16 @@ struct BriefScreen: View {
         }
     }
 
-    /// The Debrief's floating action: a clear glass circle with the check (or the
-    /// undo arrow once the section is done).
-    private func markDoneFAB(_ s: BriefSection, next: BriefSection?) -> some View {
+    /// The Debrief's floating action: a clear glass circle holding the section's
+    /// checkbox, which can be ticked or cleared without leaving the section.
+    private func markDoneFAB(_ s: BriefSection) -> some View {
         let done = model.isDone(s.key)
         return Button {
             focus = nil
-            if done { model.markNotDone(s.key) } else { model.markDone(s.key, next: next?.key) }
+            model.toggleDone(s.key)
         } label: {
-            Image(systemName: done ? "arrow.uturn.backward" : "checkmark")
-                .font(.system(size: 22, weight: .bold))
+            Image(systemName: done ? "checkmark.square.fill" : "square")
+                .font(.system(size: 24, weight: .semibold))
                 .foregroundStyle(done ? c.green : .white)
                 .frame(width: 56, height: 56)
                 .glass(in: Circle(), interactive: true)
