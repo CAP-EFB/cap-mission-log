@@ -482,9 +482,14 @@ final class BriefModel: ObservableObject {
 
     func isDone(_ key: String) -> Bool { doc.bool(donePath + "." + key) }
 
-    /// The checkbox on the Debrief: done or not done, without leaving the section.
-    func toggleDone(_ key: String) {
-        set(donePath + "." + key, !isDone(key))
+    /// The checkbox on the Debrief: tick a section and go on, or clear it and stay.
+    func markDone(_ key: String, next: String?) {
+        set(donePath + "." + key, true)
+        if let next { go(next) } else { flash("\(title) complete") }
+    }
+
+    func clearDone(_ key: String) {
+        set(donePath + "." + key, false)
     }
 
     /// Actions done here (lists, copying entry to exit); the rest go to the shell.
@@ -720,7 +725,7 @@ struct BriefScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottomTrailing) {
             if model.showsDone {
-                markDoneFAB(s)
+                markDoneFAB(s, next: next)
                     .padding(.trailing, 20)
                     .padding(.bottom, 24)
                     .aboveTabBar()
@@ -729,12 +734,12 @@ struct BriefScreen: View {
     }
 
     /// The Debrief's floating action: a clear glass circle holding the section's
-    /// checkbox, which can be ticked or cleared without leaving the section.
-    private func markDoneFAB(_ s: BriefSection) -> some View {
+    /// checkbox. Ticking it moves on; clearing a finished section stays there.
+    private func markDoneFAB(_ s: BriefSection, next: BriefSection?) -> some View {
         let done = model.isDone(s.key)
         return Button {
             focus = nil
-            model.toggleDone(s.key)
+            if done { model.clearDone(s.key) } else { model.markDone(s.key, next: next?.key) }
         } label: {
             Image(systemName: done ? "checkmark.square.fill" : "square")
                 .font(.system(size: 24, weight: .semibold))
