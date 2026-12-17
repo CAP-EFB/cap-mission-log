@@ -3,116 +3,365 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Mission Log</title>
-  <meta name="description" content="Offline CAP observer mission log, checklist and sketch pad.">
-  <meta name="theme-color" content="#1c2632">
-  <meta name="format-detection" content="telephone=no">
-
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Mission Log">
-  <meta name="apple-mobile-web-app-status-bar-style" content="default">
-
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <title>Mission Log: the aircrew mission log for iPad</title>
+  <meta name="description" content="An offline iPad app for Civil Air Patrol aircrews. Log checkpoints, OPS checks and observations in the air, then share the mission log and CAPF 104 as PDFs. In beta on TestFlight.">
+  <meta name="theme-color" content="#062a55">
+  <link rel="canonical" href="https://missionlog.io/">
   <link rel="icon" href="icons/icon-192.png" type="image/png">
-  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://missionlog.io/">
+  <meta property="og:title" content="Mission Log for iPad">
+  <meta property="og:description" content="The aircrew's record of a CAP sortie, from brief to signature. In beta on TestFlight.">
+  <meta property="og:image" content="https://missionlog.io/img/share.jpg">
+  <meta name="twitter:card" content="summary_large_image">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+
+    :root {
+      --navy: #062a55;
+      --bg: #f3f6f9;
+      --panel: #ffffff;
+      --text: #17212b;
+      --muted: #52606e;
+      --line: #d2d9e1;
+      --blue: #0f65ae;
+      --blue-btn: #1570c4;
+      --blue-btn-hover: #0f62ae;
+      color-scheme: light;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0c1218;
+        --panel: #151d26;
+        --text: #e8eef4;
+        --muted: #9dacbb;
+        --line: #273341;
+        --blue: #63b3f8;
+        --blue-btn: #1a73c8;
+        --blue-btn-hover: #2a83d8;
+        color-scheme: dark;
+      }
+    }
+
+    html { scroll-behavior: smooth; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 17px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+    }
+    h1, h2, h3, p, ol, ul, dl, dd, figure { margin: 0; }
+    h1, h2, h3 { text-wrap: balance; letter-spacing: -.015em; }
+    h2 { font-size: 30px; line-height: 1.2; font-weight: 700; }
+    h3 { font-size: 20px; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; }
+    p { text-wrap: pretty; }
+    a { color: var(--blue); text-underline-offset: 2px; }
+    img { display: block; max-width: 100%; height: auto; }
+    :focus-visible { outline: 3px solid #63b3f8; outline-offset: 3px; border-radius: 4px; }
+
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+    section { padding: 72px 0 0; }
+    .intro { color: var(--muted); max-width: 62ch; margin-top: 12px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 52px;
+      padding: 0 26px;
+      border: 0;
+      border-radius: 12px;
+      background: var(--blue-btn);
+      color: #fff;
+      font: inherit;
+      font-weight: 650;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--blue-btn-hover); }
+    .btn:active { transform: translateY(1px); }
+
+    /* an iPad around a screenshot */
+    .ipad {
+      border-radius: 5.2% / 3.6%;
+      padding: 2.2%;
+      background: #05080c;
+      box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 24px 60px -18px rgba(0, 10, 30, .55);
+    }
+    .ipad img { width: 100%; border-radius: 3.2% / 2.2%; }
+
+    /* a close-up of a screen */
+    .detail { width: 100%; border-radius: 16px; box-shadow: 0 0 0 1px rgba(125, 150, 175, .35); }
+
+    /* hero */
+    .hero {
+      background:
+        linear-gradient(rgba(5, 27, 56, .62), rgba(5, 27, 56, .62)),
+        var(--navy) url(hero.jpg) center / cover no-repeat;
+      color: #f2f6fa;
+      padding: max(28px, env(safe-area-inset-top)) 0 72px;
+    }
+    .logo { width: 210px; }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr);
+      gap: 64px;
+      align-items: center;
+      margin-top: 36px;
+    }
+    .hero h1 { font-size: clamp(34px, 5vw, 54px); line-height: 1.08; font-weight: 750; letter-spacing: -.025em; word-spacing: .05em; }
+    .hero .lead { font-size: 19px; margin-top: 20px; max-width: 54ch; color: #dbe6f1; }
+    .hero .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; margin-top: 30px; }
+    .hero .btn { background: #fff; color: #0a3a70; }
+    .hero .btn:hover { background: #e4effa; }
+    .hero .cta a:not(.btn) { color: #fff; font-weight: 600; }
+    .hero .fine { font-size: 15px; color: #b9cadb; margin-top: 18px; max-width: 54ch; }
+
+    /* logs left by the web version */
+    .rescue {
+      background: #ffd766;
+      color: #2b2000;
+      padding: 18px 0;
+    }
+    .rescue .wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
+    .rescue .say { flex: 1 1 380px; }
+    .rescue strong { font-weight: 700; }
+    .rescue .btn { background: #2b2000; color: #fff; }
+    .rescue .btn:hover { background: #453400; }
+    .rescue [role="status"] { flex-basis: 100%; font-weight: 600; }
+    .rescue [role="status"]:empty { display: none; }
+
+    /* brief, fly, debrief and close */
+    .phases { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 40px; margin-top: 36px; }
+    .phases h3 { margin-top: 24px; }
+    .phases p { margin-top: 8px; color: var(--muted); }
+
+    /* what it is like to use */
+    .facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 56px; margin-top: 32px; }
+    .facts > div { border-top: 1px solid var(--line); padding-top: 18px; }
+    .facts dt { font-size: 20px; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; }
+    .facts dd { margin-top: 6px; color: var(--muted); }
+
+    /* join the beta */
+    .join {
+      display: grid;
+      grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr);
+      gap: 32px 56px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      padding: 40px;
+    }
+    .join .btn { margin-top: 24px; }
+    .join .small { color: var(--muted); font-size: 15px; margin-top: 14px; }
+    ol.steps { list-style: none; padding: 0; counter-reset: step; }
+    ol.steps li { counter-increment: step; position: relative; padding: 0 0 22px 50px; }
+    ol.steps li:last-child { padding-bottom: 0; }
+    ol.steps li::before {
+      content: counter(step);
+      position: absolute;
+      left: 0;
+      top: -3px;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1.5px solid var(--blue);
+      color: var(--blue);
+      font-weight: 700;
+      font-size: 15px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    ol.steps small { display: block; color: var(--muted); font-size: 15px; margin-top: 2px; }
+
+    .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 56px; }
+    .pair h2 { font-size: 24px; }
+    .pair p { margin-top: 12px; color: var(--muted); }
+    .pair strong { color: var(--text); font-weight: 650; }
+    .path { white-space: nowrap; }
+
+    footer {
+      margin-top: 72px;
+      border-top: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 14.5px;
+      padding: 28px 0 max(36px, env(safe-area-inset-bottom));
+    }
+    footer p { max-width: 76ch; }
+    footer p + p { margin-top: 12px; }
+    footer nav { display: flex; flex-wrap: wrap; gap: 6px 24px; margin-bottom: 16px; }
+
+    @media (max-width: 820px) {
+      section { padding-top: 56px; }
+      h2 { font-size: 26px; }
+      .hero { padding-bottom: 56px; }
+      .hero-grid, .join, .pair { grid-template-columns: minmax(0, 1fr); }
+      .hero-grid { gap: 44px; margin-top: 28px; }
+      .hero .ipad { max-width: 420px; margin: 0 auto; }
+      .phases { grid-template-columns: minmax(0, 1fr); gap: 48px; }
+      .phases .detail { max-width: 460px; }
+    }
+    @media (max-width: 620px) {
+      .wrap { padding: 0 18px; }
+      .logo { width: 170px; }
+      .facts { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+      .join { padding: 26px 20px; }
+      .hero .cta .btn, .join .btn, .rescue .btn { width: 100%; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
 </head>
 <body>
 
-  <div id="app">
-    <header class="topbar">
-      <div class="topbar-row">
-        <div class="brand" data-act="show-missions" role="button" tabindex="0" aria-label="All missions" title="All missions">
-          <img class="brand-logo" src="icons/logo.png" alt="Mission Log" width="148" height="46">
+  <aside class="rescue" id="rescue" aria-label="Logs from the web version" hidden>
+    <div class="wrap">
+      <p class="say"><strong>You have <span id="rescueCount">logs</span> from the web version on this device.</strong>
+        The web version is retired. Export your logs as a backup file, then open the iPad app and choose
+        <span class="path">Menu &rsaquo; Import backup</span>.</p>
+      <button class="btn" type="button" id="rescueExport">Export my logs</button>
+      <p role="status" id="rescueStatus"></p>
+    </div>
+  </aside>
+
+  <header class="hero">
+    <div class="wrap">
+      <img class="logo" src="img/logo.png" width="485" height="150" alt="Mission Log">
+      <div class="hero-grid">
+        <div>
+          <h1>Your CAP sortie, logged from brief to signature</h1>
+          <p class="lead">Mission Log is an iPad app for Civil Air Patrol aircrews. Tap to log checkpoints, OPS checks and
+            observations in the air, then share the mission log and CAPF 104 as PDFs.</p>
+          <div class="cta">
+            <a class="btn" href="https://testflight.apple.com/join/jJJuDXhx">Join the TestFlight beta</a>
+            <a href="#join">How joining works</a>
+          </div>
+          <p class="fine">For iPad with iPadOS 16 or later. Made by a CAP member; not an official Civil Air Patrol product.</p>
         </div>
-        <span class="brand-pipe gps-pipe" aria-hidden="true"></span>
-        <button class="gps-chip" id="gpsChip" type="button" data-act="gps-chip" data-level="off" aria-label="GPS status">
-          <span class="gps-where">
-            <span class="gps-pos mono" id="gpsPos" hidden></span>
-            <span class="gps-grid" id="gpsGrid" hidden></span>
-          </span>
-          <span class="gps-sep" id="gpsSep" aria-hidden="true" hidden></span>
-          <span class="gps-meta"><svg class="gps-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 7 9 3 5 7l4 4"/><path d="m17 11 4 4-4 4-4-4"/><path d="m8 12 4 4 6-6-4-4Z"/><path d="m16 8 3-3"/><path d="M9 21a6 6 0 0 0-6-6"/></svg><span id="gpsLabel">GPS off</span></span>
-          <span class="rec-dot header-rec" id="recIcon" title="Recording the flight track" aria-label="Recording the flight track" hidden>REC</span>
-        </button>
-        <span class="brand-pipe" id="gpsPipeAfter" aria-hidden="true"></span>
-        <div class="mission-bar">
-          <button class="mission-strip" type="button" data-act="edit-mission" aria-label="Edit mission details">
-            <span class="mission-strip-main" id="stripMain">New Mission</span>
-            <span class="start-here" id="stripCallout">Start Here</span>
-          </button>
-          <button class="sortie-name" id="sortieSwitch" type="button" data-act="sortie-menu" aria-label="Switch sortie"><span id="sortieLabel">Sortie 1</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-          <button class="mission-strip-sub" id="stripSub" type="button" data-act="edit-mission" aria-label="Edit mission details"></button>
-        </div>
-        <div class="top-actions">
-          <div class="brand-sub"><span class="save-dot" id="saveDot"></span><span id="saveLabel">On this device</span></div>
-          <button class="icon-btn" type="button" data-act="print" aria-label="Print or save PDF" title="Print / Save PDF">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>
-            </svg>
-          </button>
-          <button class="icon-btn" type="button" data-act="menu" aria-label="Menu" title="Logs, export, settings">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
-              <path d="M4 7h16M4 12h16M4 17h16"/>
-            </svg>
-          </button>
+        <div class="ipad">
+          <img src="img/fly.webp" width="1000" height="1451"
+               alt="The Fly screen: a sectional chart with a search area, the flown track, logged checkpoints and the buttons to log the next one.">
         </div>
       </div>
-      <!-- the sketch pad's tools, while it is open -->
-      <div class="topbar-tools" id="topbarTools" hidden></div>
-    </header>
-
-    <main class="app-main" id="view"></main>
-
-    <nav class="tabbar" id="tabbar" aria-label="Sections">
-      <button type="button" class="tab" data-tab="logbook" role="tab" aria-selected="false">
-        <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5Z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M9 7.5h7M9 11h5"/></svg><span class="tab-dot" aria-hidden="true"></span></span>
-        <span class="tab-label">Mission</span>
-      </button>
-      <span class="tab-sep" aria-hidden="true"></span>
-      <button type="button" class="tab" data-tab="plan" role="tab" aria-selected="false">
-        <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1"/><path d="M8.5 10h7M8.5 14h7M8.5 18h4"/></svg><span class="tab-dot" aria-hidden="true"></span></span>
-        <span class="tab-label">Brief</span>
-      </button>
-      <button type="button" class="tab active" data-tab="fly" role="tab" aria-selected="true">
-        <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5Z"/></svg><span class="tab-dot" aria-hidden="true"></span></span>
-        <span class="tab-label">Fly</span>
-      </button>
-      <button type="button" class="tab" data-tab="notes" role="tab" aria-selected="false">
-        <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z"/><path d="M14 3v5h5"/><path d="M9 13h6M9 17h4"/></svg><span class="tab-dot" aria-hidden="true"></span></span>
-        <span class="tab-label">Notes</span>
-      </button>
-      <button type="button" class="tab" data-tab="sketch" role="tab" aria-selected="false">
-        <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.4 3.6a2.1 2.1 0 0 1 3 3L7.5 18.5 3 20l1.5-4.5Z"/></svg><span class="tab-dot" aria-hidden="true"></span></span>
-        <span class="tab-label">Sketch</span>
-      </button>
-      <button type="button" class="tab" data-tab="debrief" role="tab" aria-selected="false">
-        <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l2 2 4-4"/><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v4h-4"/></svg><span class="tab-dot" aria-hidden="true"></span></span>
-        <span class="tab-label">Debrief</span>
-      </button>
-      <button type="button" class="tab" data-tab="sign" role="tab" aria-selected="false">
-        <span class="tab-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><span class="tab-dot" aria-hidden="true"></span></span>
-        <span class="tab-label">Close</span>
-      </button>
-    </nav>
-  </div>
-
-  <div class="overlay" id="overlay"></div>
-  <div class="toast" id="toast" role="status" aria-live="polite"></div>
-  <div id="print"></div>
-
-  <noscript>
-    <div style="padding:24px;font-family:system-ui,sans-serif">
-      <h1>Mission Log</h1>
-      <p>This app needs JavaScript. Enable it in Settings → Safari → Advanced, then reload.</p>
     </div>
-  </noscript>
+  </header>
 
-  <script src="vendor/leaflet/leaflet.js"></script>
-  <script src="vendor/jspdf.umd.min.js"></script>
-  <script src="vendor/jspdf.plugin.autotable.min.js"></script>
-  <script src="app.js"></script>
+  <main class="wrap">
+
+    <section aria-labelledby="phases-title">
+      <h2 id="phases-title">One log for the whole sortie</h2>
+      <p class="intro">Missions hold air sorties, with the same names and fields as WMIRS, so what you log lines up with what
+        you enter there. The screens show a made-up training sortie.</p>
+      <div class="phases">
+        <div>
+          <img class="detail" src="img/brief.webp" width="720" height="828" loading="lazy"
+            alt="The list of Brief sections: sortie, crew, brief, aircraft, flight profile, safety, weather and more, several ticked as done.">
+          <h3>Brief</h3>
+          <p>Crew, aircraft, objectives, weather, frequencies and the search area, section by section. The next sortie
+            starts with the last one&rsquo;s crew, frequencies and area filled in.</p>
+        </div>
+        <div>
+          <img class="detail" src="img/checkpoints.webp" width="720" height="828" loading="lazy"
+            alt="Checkpoint buttons over the chart: Wheels Down is next and ready to tap; In Area and On Target show the times they were logged.">
+          <h3>Fly</h3>
+          <p>One tap logs a checkpoint with the UTC time and your GPS position, then asks for Hobbs. Add photos to
+            observations, and get a reminder when the next OPS check is due.</p>
+        </div>
+        <div>
+          <img class="detail" src="img/debrief.webp" width="720" height="828" loading="lazy"
+            alt="Debrief times: each checkpoint with its UTC time and Hobbs reading, and the totals below.">
+          <h3>Debrief and close</h3>
+          <p>The times and meters you logged are already there, with the totals worked out. Add fuel, results and
+            effectiveness, sign on the screen, and share the PDFs.</p>
+        </div>
+      </div>
+    </section>
+
+    <section aria-labelledby="facts-title">
+      <h2 id="facts-title">Built for the aircraft</h2>
+      <dl class="facts">
+        <div>
+          <dt>It works with no signal</dt>
+          <dd>Everything you log is saved on the iPad as you go. Save the charts for your area before you leave and the
+            map works offline too.</dd>
+        </div>
+        <div>
+          <dt>It flies alongside ForeFlight</dt>
+          <dd>Plan and navigate in ForeFlight; keep the CAP record here. Mission Log opens your flight plan file and keeps
+            recording the track while ForeFlight is in front.</dd>
+        </div>
+        <div>
+          <dt>The crew can share one log</dt>
+          <dd>Link the iPads on board over Bluetooth and Wi&#8209;Fi, with no internet, and everyone sees the same sortie as it
+            is filled in.</dd>
+        </div>
+        <div>
+          <dt>Your logs stay with you</dt>
+          <dd>There is no account and no Mission Log server. A log leaves the iPad only when you share it. See the
+            <a href="privacy.html">privacy policy</a>.</dd>
+        </div>
+      </dl>
+    </section>
+
+    <section id="join" aria-labelledby="join-title">
+      <div class="join">
+        <div>
+          <h2 id="join-title">Join the beta</h2>
+          <p class="intro">Mission Log is in testing through TestFlight, Apple&rsquo;s free app for trying apps before they
+            reach the App Store.</p>
+          <a class="btn" href="https://testflight.apple.com/join/jJJuDXhx">Join the TestFlight beta</a>
+          <p class="small">On a computer or phone? Open <strong>missionlog.io</strong> on your iPad.</p>
+        </div>
+        <ol class="steps">
+          <li>Install <a href="https://apps.apple.com/app/testflight/id899247664">TestFlight</a> from the App Store on your iPad.</li>
+          <li>Come back here and tap <strong>Join the TestFlight beta</strong>, then <strong>Accept</strong> and <strong>Install</strong>.
+            <small>The app is listed as Aircrew Mission Log.</small></li>
+          <li>Open the app and allow Location if you want GPS positions on your entries.
+            <small>A Wi&#8209;Fi&#8209;only iPad needs an external GPS for a usable position in flight.</small></li>
+          <li>Send problems and ideas through the <a href="https://forms.gle/EBEkXN8LNWNPL8VG7">feedback form</a>.
+            <small>It is also in the app&rsquo;s menu. A beta build stops working after 90 days, so leave automatic updates on in TestFlight.</small></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="pair" aria-label="Good to know">
+      <div>
+        <h2>Before you fly with it</h2>
+        <p>Mission Log is <strong>not for navigation</strong> and is not a certified electronic flight bag. Check times,
+          positions and totals against the aircraft&rsquo;s instruments and official sources.</p>
+        <p>It does not replace any form or report that Civil Air Patrol or your wing requires. Try it on the ground first,
+          keep your paper log until you trust it, and export a backup after each mission.</p>
+      </div>
+      <div id="web">
+        <h2>Used the web version?</h2>
+        <p>The web version that ran here is retired. Your logs are still stored on the iPad you used it on.</p>
+        <p>Open Mission Log the way you used to, from its Home Screen icon or in Safari. If you see this page, use
+          <strong>Export my logs</strong> at the top. If you still see the old app, use <strong class="path">Menu &rsaquo; Export backup</strong>. Then choose <strong class="path">Menu &rsaquo; Import backup</strong> in the iPad app. Keep the old icon
+          until your logs are in the new app, because deleting it deletes them.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <nav aria-label="More">
+        <a href="privacy.html">Privacy policy</a>
+        <a href="https://forms.gle/EBEkXN8LNWNPL8VG7">Feedback</a>
+        <a href="https://github.com/CAP-EFB/cap-mission-log">Source code</a>
+      </nav>
+      <p>Mission Log is a personal tool made by a CAP member. It is not an official Civil Air Patrol product and is not
+        affiliated with or endorsed by Civil Air Patrol, Inc. or the United States Air Force. CAP names and emblems are the
+        property of Civil Air Patrol, Inc.</p>
+      <p>ForeFlight is a trademark of its owner. iPad, TestFlight and App Store are trademarks of Apple Inc.</p>
+    </div>
+  </footer>
+
+  <script src="rescue.js"></script>
 </body>
 </html>
