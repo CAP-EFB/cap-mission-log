@@ -3,7 +3,7 @@
 An offline iPad app for the CAP Observer Mission Log kneeboard card, published as **Aircrew Mission
 Log** (in beta on TestFlight). It autosaves on the device and prints a two-page mission log to PDF
 (long logs can add a continuation page). The web version that ran at missionlog.io is retired; that
-address now carries a short page about the app and the privacy policy (`site/`).
+address is now the app's landing page, with the TestFlight sign-up and the privacy policy (`site/`).
 
 ## What it does
 
@@ -117,13 +117,15 @@ Debrief → Close**, with **Notes** and **Sketch** as tools at the end.
 ## Install on the iPad
 
 1. Install **TestFlight** from the App Store.
-2. Open the TestFlight invite for **Aircrew Mission Log** and tap **Install**.
+2. Open [missionlog.io](https://missionlog.io/) on the iPad, tap **Join the TestFlight beta**, then **Install**
+   **Aircrew Mission Log**.
 3. When prompted, allow **Location** if you want GPS. (Settings → Privacy & Security →
    Location Services must be on. On a Wi-Fi-only iPad the fix comes from Wi-Fi positioning and
    may be coarse; cellular iPads have a real GPS receiver.)
 
-Logs from the retired web version stay in its home-screen web app. Move them with **Menu → Export
-backup** there and **Menu → Import backup** in the app.
+Logs from the retired web version stay in the browser storage of the iPad it ran on. Opening the old
+home-screen icon shows missionlog.io, which offers them as a backup (**Export my logs**); import that with
+**Menu → Import backup** in the app. Deleting the icon deletes the logs.
 
 The app starts in **Dark**. Menu → Settings → Appearance can switch it to Light, or Auto to follow the
 iPad’s appearance.
@@ -167,7 +169,7 @@ packages. Open `ios/App/App.xcodeproj` in Xcode and run the **App** scheme on a 
 | `Services.swift` | OPS reminders, the Live Activity, the recorder, after each save |
 | `WebMigration.swift` | Brings over logs kept by versions before 2.0 (the web view's storage), once |
 | `icons/` | The header logo and map artwork |
-| `site/` | missionlog.io: the page about the app and the privacy policy |
+| `site/` | missionlog.io: the landing page with the TestFlight sign-up, and the privacy policy. `sw.js` removes the retired web app from iPads that cached it; `rescue.js` offers the logs it left there as a backup |
 
 ### Native features
 
@@ -191,9 +193,11 @@ App ID: `io.missionlog.app`. Location, camera and photo permission texts are in 
 `main` holds the source. The app ships through TestFlight (`scripts/testflight.sh`, above).
 
 missionlog.io is served from the **`gh-pages`** branch root (`CAP-EFB/cap-mission-log`). It carries
-`site/`: a page about the app, with how to move logs out of the retired web version, and the privacy
-policy. `./deploy-pages.sh` replaces everything on `gh-pages` except `CNAME` and `.nojekyll` with
-`site/` and pushes it.
+`site/`: the landing page with the TestFlight sign-up, the privacy policy, and what is left of the retired
+web version: `sw.js`, which clears its cached copy from iPads that had it, and `rescue.js`, which finds the
+logs it left behind and offers them as a backup. Keep both. `./deploy-pages.sh` replaces everything on
+`gh-pages` except `CNAME` and `.nojekyll` with `site/` and pushes it; it stops while the page still has the
+placeholder TestFlight link.
 
 ## Trademark note
 

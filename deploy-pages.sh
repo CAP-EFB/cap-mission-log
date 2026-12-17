@@ -1,8 +1,14 @@
 #!/bin/sh
-# Publish site/ (the page at missionlog.io and the privacy policy) to the
-# gh-pages branch. Mission Log itself is an iPad app; the web app is retired.
+# Publish site/ (the landing page at missionlog.io and the privacy policy) to
+# the gh-pages branch. Mission Log itself is an iPad app; the web app is
+# retired, and site/sw.js removes it from the iPads that still have it.
 set -eu
 cd "$(dirname "$0")"
+
+if grep -q 'join/TESTFLIGHT-CODE' site/index.html; then
+  echo "site/index.html still has the placeholder TestFlight link. Put the public link from App Store Connect in both places first." >&2
+  exit 1
+fi
 
 git fetch origin gh-pages
 worktree="$(mktemp -d)/efb-gh-pages"
