@@ -26,10 +26,16 @@ enum Present {
 // MARK: - Theme
 
 extension AppState {
-    var dark: Bool {
+    /// Dark is the app's default. "Auto" is only ever the explicit choice to
+    /// follow the iPad's appearance.
+    var themeChoice: String {
         let theme = Util.str(setting("theme"))
-        if theme == "dark" { return true }
-        if theme == "light" { return false }
+        return theme.isEmpty ? "dark" : theme
+    }
+
+    var dark: Bool {
+        if themeChoice == "dark" { return true }
+        if themeChoice == "light" { return false }
         return UITraitCollection.current.userInterfaceStyle == .dark
     }
 }
@@ -45,14 +51,22 @@ struct RootView: View {
     @Environment(\.colorScheme) private var scheme
     @State private var tab: AppTab = .missions
     @State private var showSorties = false
+    @State private var showSaveTrouble = false
     @StateObject private var missionsModel = MissionsModel()
     @StateObject private var brief = BriefModel()
     @StateObject private var debrief = BriefModel()
     @StateObject private var toast = Toaster.shared
 
     private var isDark: Bool {
-        let theme = Util.str(app.setting("theme"))
-        return theme == "dark" || (theme != "light" && scheme == .dark)
+        let theme = app.themeChoice
+        return theme == "dark" || (theme == "auto" && scheme == .dark)
+    }
+    private var themeScheme: ColorScheme? {
+        switch app.themeChoice {
+        case "dark": return .dark
+        case "light": return .light
+        default: return nil
+        }
     }
     private var c: MissionsPalette { .of(isDark) }
 
@@ -67,8 +81,15 @@ struct RootView: View {
         }
         .background(c.bg.ignoresSafeArea())
         .overlay(alignment: .bottom) { toast.view.padding(.bottom, 86) }
-        .preferredColorScheme(Util.str(app.setting("theme")) == "dark" ? .dark : Util.str(app.setting("theme")) == "light" ? .light : nil)
+        .preferredColorScheme(themeScheme)
         .onAppear(perform: wire)
+        .confirmationDialog("Couldn’t save the latest changes", isPresented: $showSaveTrouble, titleVisibility: .visible) {
+            Button("Retry save") { app.retrySave() }
+            Button("Export backup") { Backup.export() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Mission Log could not write to its local store. Retry, or export a backup before leaving this screen.")
+        }
         .onChange(of: app.activeId) { _ in if app.activeSortie == nil && tab != .missions { tab = .missions } }
         // the crew's edits show at once on the screens that hold a copy of the sortie
         .onReceive(NotificationCenter.default.publisher(for: .crewSyncApplied)) { _ in
@@ -82,11 +103,18 @@ struct RootView: View {
     private let chrome = MissionsPalette.hex(0x1c2632)
 
     private var header: some View {
+        GeometryReader { geo in
+            headerRow(compact: geo.size.width < 980)
+        }
+        .frame(height: 68)
+    }
+
+    private func headerRow(compact: Bool) -> some View {
         let mission = app.activeMission
         let log = app.activeSortie
-        return HStack(spacing: 12) {
+        return HStack(spacing: compact ? 8 : 12) {
             Button { tab = .missions } label: {
-                Image("Logo").resizable().scaledToFit().frame(height: 42)
+                Image("Logo").resizable().scaledToFit().frame(height: compact ? 36 : 42)
             }
             .accessibilityLabel("All missions")
             Rectangle().fill(.white.opacity(0.18)).frame(width: 1, height: 30)
@@ -96,26 +124,29 @@ struct RootView: View {
                 if let log, let mission {
                     Button { showSorties = true } label: {
                         HStack(spacing: 10) {
-                            Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                            Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white)
+                                .lineLimit(1).truncationMode(.tail)
                             HStack(spacing: 4) {
                                 Text(app.label(log)).font(.headline).lineLimit(1).fixedSize()
                                 Image(systemName: "chevron.down").font(.caption.weight(.bold))
                             }
                             .foregroundStyle(.white.opacity(0.9))
                         }
+                        .frame(maxWidth: compact ? 250 : 430, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .accessibilityLabel("Switch sortie: " + AppState.title(mission) + ", " + app.label(log))
                     .popover(isPresented: $showSorties, arrowEdge: .top) { sortiePicker }
                 } else if let mission {
-                    Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white).lineLimit(1).fixedSize()
+                    Text(AppState.title(mission)).font(.headline.weight(.bold)).foregroundStyle(.white)
+                        .lineLimit(1).truncationMode(.tail)
                 } else {
                     Button { Forms.addMission() } label: {
                         Label(app.missions.isEmpty ? "Start Here" : "Add a mission", systemImage: "plus.circle.fill")
                             .font(.headline).foregroundStyle(.white)
                     }
                 }
-                if let log {
+                if let log, !compact {
                     let rest = ([log.s("callsign")] + log.crewInOrder.map { Util.trimmed($0["name"]) }).filter { !$0.isEmpty }
                     if !rest.isEmpty {
                         Text(rest.joined(separator: "  ·  ")).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
@@ -124,20 +155,15 @@ struct RootView: View {
             }
             Spacer(minLength: 8)
             if crew.role != .off { crewChip }
-            if let log, !log.entries.isEmpty { gpsChip(log) }
-            HStack(spacing: 6) {
-                Circle().fill(app.saveStatus.hasPrefix("Save trouble") ? Color.red : Color.green).frame(width: 7, height: 7)
-                if log == nil || log!.entries.isEmpty {   // with the GPS chip up, the dot alone
-                    Text(app.saveStatus).font(.caption2).foregroundStyle(.white.opacity(0.6))
-                }
-            }
+            if let log, !log.entries.isEmpty { gpsChip(log, compact: compact) }
+            saveIndicator(log)
             HStack(spacing: 4) {
                 headerShare
                 headerButton("gearshape", "Settings and more") { Actions.menu() }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.horizontal, compact ? 12 : 18)
+        .padding(.vertical, compact ? 8 : 10)
         // decoration only: the texture is taller than the bar, and a clipped view still takes taps
         .background(headerBackground.allowsHitTesting(false).ignoresSafeArea(edges: .top))
         // no hard line under the bar: it fades into the page
@@ -145,6 +171,31 @@ struct RootView: View {
             LinearGradient(colors: [chrome, chrome.opacity(0)], startPoint: .top, endPoint: .bottom)
                 .frame(height: 18).opacity(0.75).offset(y: 18).allowsHitTesting(false)
         }
+    }
+
+    /// Saving is quiet while it works and impossible to miss when it fails.
+    private func saveIndicator(_ log: Sortie?) -> some View {
+        let showText = app.saveTrouble || log == nil || log!.entries.isEmpty
+        return Button {
+            if app.saveTrouble { showSaveTrouble = true }
+        } label: {
+            HStack(spacing: 6) {
+                if app.saveTrouble {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.caption)
+                } else {
+                    Circle().fill(Color.green).frame(width: 7, height: 7)
+                }
+                if showText {
+                    Text(app.saveTrouble ? "Not saved" : app.saveSummary)
+                        .font(.caption2)
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(app.saveTrouble ? Color.orange : .white.opacity(0.6))
+        }
+        .buttonStyle(.plain)
+        .disabled(!app.saveTrouble)
+        .accessibilityLabel(app.saveTrouble ? "Save failed. Retry or export a backup." : "Save status: " + app.saveSummary)
     }
 
     /// The two exports the header offers, on every page. The Close page no longer
@@ -212,19 +263,20 @@ struct RootView: View {
     }
 
     /// Position, CAP grid and fix quality, once the sortie has its first checkpoint; REC while recording.
-    private func gpsChip(_ log: Sortie) -> some View {
+    private func gpsChip(_ log: Sortie, compact: Bool) -> some View {
         let st = gps.status
         let level: Color = st.level == "ok" ? .green : st.level == "warn" ? .orange : st.level == "bad" ? .red : .gray
+        let fix = gps.fresh
         return HStack(spacing: 8) {
-            // north over west; beside them the CAP grid over the fix quality
-            if let f = gps.fresh {
+            // On a narrow bar the coordinates move to Fly; the grid and status stay.
+            if !compact, let f = fix {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(Coord.format(f.lat, isLat: true)).font(.caption.monospacedDigit().weight(.semibold)).lineLimit(1).fixedSize()
                     Text(Coord.format(f.lon, isLat: false)).font(.caption.monospacedDigit().weight(.semibold)).lineLimit(1).fixedSize()
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                if let f = gps.fresh, !CapGrid.name(f.lat, f.lon).isEmpty {
+                if let f = fix, !CapGrid.name(f.lat, f.lon).isEmpty {
                     Text(CapGrid.name(f.lat, f.lon)).font(.caption2).opacity(0.75).lineLimit(1).fixedSize()
                 }
                 HStack(spacing: 4) { Circle().fill(level).frame(width: 7, height: 7); Text(st.text).font(.caption.weight(.semibold)).lineLimit(1).fixedSize() }
@@ -236,6 +288,9 @@ struct RootView: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(Capsule().fill(.white.opacity(0.08)))   // flat on the navy bar, no glass
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("GPS " + st.text + (fix.map { ", " + CapGrid.name($0.lat, $0.lon) + ", plus or minus \(Int($0.accuracy.rounded())) metres" } ?? "")
+            + (TrackRecorder.shared.activeSortieId == log.id ? ", recording track" : ""))
     }
 
     private var sortiePicker: some View {
@@ -270,25 +325,25 @@ struct RootView: View {
                 .onAppear(perform: loadDebrief)
                 .onChange(of: app.activeId) { _ in loadDebrief() }
         case .close:
-            CloseScreen(dark: isDark)
+            CloseScreen(dark: isDark, open: { tab = $0 })
         case .notes:
             NotesScreen(dark: isDark)
         case .fly:
             FlyScreen(dark: isDark)
         case .sketch:
             SketchScreen(dark: isDark)
-        default:
-            Pending(title: tab.title, c: c)
         }
     }
 
     private func loadDebrief() {
         guard let log = app.activeSortie else { return }
+        debrief.readOnly = log.closed
         debrief.apply(doc: log.json, dark: isDark, current: debrief.current, hasPlan: false)
     }
 
     private func loadBrief() {
         guard let log = app.activeSortie else { return }
+        brief.readOnly = log.closed
         brief.apply(doc: log.json, dark: isDark, current: brief.current, hasPlan: !(log.json["fpl"] is NSNull) && log.json["fpl"] != nil)
     }
 
@@ -313,7 +368,11 @@ struct RootView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(disabled)
-                if t == .missions { Rectangle().fill(.primary.opacity(0.12)).frame(width: 1, height: 28).padding(.horizontal, 2) }
+                .accessibilityLabel(t.title)
+                .accessibilityAddTraits(tab == t ? .isSelected : [])
+                if t == .missions || t == .close {
+                    Rectangle().fill(.primary.opacity(0.12)).frame(width: 1, height: 28).padding(.horizontal, 2)
+                }
             }
         }
         .padding(5)
@@ -342,6 +401,11 @@ struct RootView: View {
         }
         #endif
         missionsModel.send = { act, id in Actions.missions(act, id, open: { tab = $0 }) }
+        app.openSortieInTab = { id in
+            guard let log = app.logs.first(where: { $0.id == id }) else { return }
+            app.selectSortie(id)
+            tab = app.stage(log).tab
+        }
         brief.send = { data in
             guard let log = app.activeSortie else { return }
             switch Util.str(data["act"]) {
@@ -353,7 +417,6 @@ struct RootView: View {
         debrief.title = "Debrief"
         debrief.current = "times"
         debrief.catalog = DebriefCatalog.sections
-        debrief.showsDone = true
         debrief.donePath = "debrief.done"
         debrief.send = { data in
             guard let log = app.activeSortie else { return }
@@ -367,19 +430,6 @@ struct RootView: View {
             default: break
             }
         }
-    }
-}
-
-/// A screen not yet native (while the app is being rebuilt).
-struct Pending: View {
-    let title: String
-    let c: MissionsPalette
-    var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "hammer").font(.largeTitle).foregroundStyle(c.muted)
-            Text(title).font(.title2.weight(.bold)).foregroundStyle(c.text)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -474,7 +524,8 @@ enum Forms {
             ])) { values in
             guard let v = values, let m = AppState.shared.addMission(number: v["number"] ?? "", symbol: v["symbol"] ?? "",
                                                                  name: v["name"] ?? "", date: v["date"] ?? "") else { return }
-            Toaster.shared.show("Mission \(AppState.title(m)) added · now add its first sortie")
+            let id = Util.str(m["id"])
+            Toaster.shared.show("Mission \(AppState.title(m)) added", action: "Add sortie") { Forms.addSortie(id) }
         }
     }
 
@@ -502,7 +553,8 @@ enum Forms {
                 f("dest", "Dest. Airport", "KBED", prev?.s("destAirport") ?? "")
             ])) { values in
             guard let v = values, let log = app.createSortie(missionId: id, values: v) else { return }
-            Toaster.shared.show(app.label(log) + " added" + (prev == nil ? " · set up its crew and search area" : " · crew and search area copied"))
+            Toaster.shared.show(app.label(log) + " added" + (prev == nil ? " · set up its crew and search area" : " · crew and search area copied"),
+                                 action: "Open Brief") { app.openSortieInTab?(log.id) }
         }
     }
 
@@ -519,7 +571,13 @@ enum Forms {
         let host = UIHostingController(rootView: MissionDetailsView(data: data) { result in
             top.dismiss(animated: true)
             let act = Util.str(result["act"])
-            if act == "delete" { app.deleteMission(id); Toaster.shared.show("Mission deleted"); return }
+            if act == "delete" {
+                let title = AppState.title(app.mission(id))
+                if let deleted = app.deleteMission(id) {
+                    Toaster.shared.show("Mission \(title) deleted", action: "Undo") { app.restore(deleted) }
+                }
+                return
+            }
             guard !act.isEmpty, let v = result["values"] as? [String: String] else { return }
             app.updateMission(id) { m in
                 let n = (v["number"] ?? "").trimmingCharacters(in: .whitespaces).uppercased()
@@ -531,7 +589,11 @@ enum Forms {
             if act == "toggleClosed" {
                 let closed = !((app.mission(id)?["closed"] as? Bool) ?? false)
                 app.setMissionClosed(id, closed)
-                Toaster.shared.show("Mission \(AppState.title(app.mission(id))) " + (closed ? "closed · moved to Closed" : "reopened"))
+                if closed {
+                    Toaster.shared.show("Mission \(AppState.title(app.mission(id))) closed · moved to Closed", action: "Export backup") { Backup.export() }
+                } else {
+                    Toaster.shared.show("Mission \(AppState.title(app.mission(id))) reopened")
+                }
             } else {
                 Toaster.shared.show("Mission \(AppState.title(app.mission(id))) saved")
             }
@@ -554,7 +616,10 @@ enum Actions {
             open(app.stage(log).tab)
         case "selectSortie": app.selectSortie(id)
         case "copySortie": copySortie(id)
-        case "deleteSortie": app.deleteLog(id); Toaster.shared.show("Sortie deleted")
+        case "deleteSortie":
+            if let deleted = app.deleteLog(id) {
+                Toaster.shared.show("Sortie deleted", action: "Undo") { app.restore(deleted) }
+            }
         case "addMission": Forms.addMission()
         case "addSortie": Forms.addSortie(id)
         case "missionDetails": Forms.missionDetails(id)
@@ -570,7 +635,11 @@ enum Actions {
         case "toggleClosed":
             let closed = !((app.mission(id)?["closed"] as? Bool) ?? false)
             app.setMissionClosed(id, closed)
-            Toaster.shared.show("Mission \(AppState.title(app.mission(id))) " + (closed ? "closed · moved to Closed" : "reopened"))
+            if closed {
+                Toaster.shared.show("Mission \(AppState.title(app.mission(id))) closed · moved to Closed", action: "Export backup") { Backup.export() }
+            } else {
+                Toaster.shared.show("Mission \(AppState.title(app.mission(id))) reopened")
+            }
         default: break
         }
     }
@@ -583,14 +652,13 @@ enum Actions {
         guard let copy = app.createSortie(missionId: src.missionId, values: [
             "number": Numbering.nextSortie(list), "type": src.s("sortieType"), "tail": src.s("aircraft"),
             "callsign": src.s("callsign"), "dep": src.s("depAirport"), "dest": src.s("destAirport")], source: src, makeCurrent: false) else { return }
-        Toaster.shared.show(app.label(copy) + " added · a copy of " + app.label(src))
+        let id = copy.id
+        Toaster.shared.show(app.label(copy) + " added · a copy of " + app.label(src), action: "Undo") { app.deleteLog(id) }
     }
 
     static func brief(_ name: String, log: Sortie) {
         let app = AppState.shared
         switch name {
-        case "dup-sortie": copySortie(log.id)
-        case "del-log": app.deleteLog(log.id); Toaster.shared.show("Sortie deleted")
         case "sar-clear-corners":
             let before = log.doc.value("sar.corners")
             let plan = log.json["fpl"]
@@ -614,7 +682,27 @@ enum Actions {
         }
     }
 
-    static func print() { MissionPdf.share() }
-    static func capf104() { Capf104.share() }
+    static func print() { confirmExport { MissionPdf.share() } }
+    static func capf104() { confirmExport { Capf104.share() } }
     static func menu() { MenuSheet.present() }
+
+    /// An invalid time or over-limit field should be a choice, not a surprise on paper.
+    private static func confirmExport(_ run: @escaping () -> Void) {
+        guard let log = AppState.shared.activeSortie else { run(); return }
+        let hasPlan = log.json["fpl"] != nil && !(log.json["fpl"] is NSNull)
+        let brief = BriefCatalog.sections(log.doc, hasPlan: hasPlan)
+        let debrief = DebriefCatalog.sections(log.doc, hasPlan)
+        let issues = BriefCatalog.issues(log.doc, sections: brief) + BriefCatalog.issues(log.doc, sections: debrief)
+        guard !issues.isEmpty else { run(); return }
+        let sections = brief + debrief
+        let listed = issues.prefix(5).map { issue in
+            "• \(sections.first { $0.key == issue.section }?.title ?? issue.section): \(issue.message)"
+        }.joined(separator: "\n")
+        let alert = UIAlertController(title: "Review before export",
+                                      message: listed + (issues.count > 5 ? "\n• \(issues.count - 5) more" : ""),
+                                      preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Export anyway", style: .default) { _ in run() })
+        Present.top?.present(alert, animated: true)
+    }
 }

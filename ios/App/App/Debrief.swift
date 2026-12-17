@@ -124,9 +124,17 @@ enum DebriefCatalog {
 struct CloseScreen: View {
     @ObservedObject var app = AppState.shared
     let dark: Bool
+    let open: (AppTab) -> Void
     @State private var clearToken = 0
     @State private var confirmClose = false
     private var c: MissionsPalette { .of(dark) }
+
+    private var issues: [BriefIssue] {
+        guard let log = app.activeSortie else { return [] }
+        let hasPlan = log.json["fpl"] != nil && !(log.json["fpl"] is NSNull)
+        return BriefCatalog.issues(log.doc, sections: BriefCatalog.sections(log.doc, hasPlan: hasPlan))
+            + BriefCatalog.issues(log.doc, sections: DebriefCatalog.sections(log.doc, hasPlan))
+    }
 
     var body: some View {
         if let log = app.activeSortie {
@@ -157,6 +165,7 @@ struct CloseScreen: View {
                     }
                 } header: { Text("Sign-off") }
                 .listRowBackground(c.card)
+                .disabled(log.closed)
 
                 Section {
                     SignaturePad(existing: log.s("signoff.signature"), clearToken: clearToken) { dataURL in
@@ -168,14 +177,22 @@ struct CloseScreen: View {
                     .frame(height: 200)
                     .listRowInsets(EdgeInsets())
                     Button {
+                        let signature = log.s("signoff.signature")
+                        let time = log.s("signoff.dateTime")
                         clearToken += 1
                         app.setLog(log.id, "signoff.signature", "")
                         app.setLog(log.id, "signoff.dateTime", "")
+                        Toaster.shared.show("Signature cleared", action: "Undo") {
+                            app.setLog(log.id, "signoff.signature", signature)
+                            app.setLog(log.id, "signoff.dateTime", time)
+                        }
                     } label: { Label("Clear signature", systemImage: "eraser") }
+                    .disabled(log.s("signoff.signature").isEmpty)
                 } header: { Text("Signature") } footer: {
                     Text("Sign with a finger or Apple Pencil. It stays on this iPad; the printed log renders it in black.")
                 }
                 .listRowBackground(c.card)
+                .disabled(log.closed)
 
                 if !log.closed {
                     Section {
@@ -185,10 +202,20 @@ struct CloseScreen: View {
                             }
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
-                            .disabled(!missing(log).isEmpty)
+                            .disabled(!missing(log).isEmpty || !issues.isEmpty)
                             if !missing(log).isEmpty {
                                 Text("Needs \(listed(missing(log))).")
                                     .font(.footnote).foregroundStyle(c.muted)
+                                if missing(log).contains("WMIRS debrief") {
+                                    Button("Open Debrief") { open(.debrief) }
+                                        .glassButton()
+                                }
+                            }
+                            if !issues.isEmpty {
+                                Text("\(issues.count) field\(issues.count == 1 ? "" : "s") need review before closing.")
+                                    .font(.footnote).foregroundStyle(.red)
+                                Button("Review fields") { open(reviewTarget(issues[0])) }
+                                    .glassButton()
                             }
                         }
                     } footer: {
@@ -203,7 +230,7 @@ struct CloseScreen: View {
             .tint(c.blue)
             .onAppear { stamp(log) }
             .confirmationDialog("Close \(app.label(log))?", isPresented: $confirmClose, titleVisibility: .visible) {
-                Button("Close sortie", role: .destructive) { close(log) }
+                Button("Close sortie") { close(log) }
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This marks the sortie closed. It can be reopened from this page.")
@@ -212,8 +239,13 @@ struct CloseScreen: View {
     }
 
     private func stamp(_ log: Sortie) {
-        guard !log.s("signoff.signature").isEmpty, log.s("signoff.dateTime").isEmpty else { return }
+        guard !log.closed, !log.s("signoff.signature").isEmpty, log.s("signoff.dateTime").isEmpty else { return }
         app.setLog(log.id, "signoff.dateTime", Zulu.dateTime())
+    }
+
+    private func reviewTarget(_ issue: BriefIssue) -> AppTab {
+        let debriefKeys = Set(["times", "meters", "fuel", "debrief", "officer", "track", "results", "effectiveness"])
+        return debriefKeys.contains(issue.section) ? .debrief : .brief
     }
 
     /// What the close still needs. It is the footer's rule, checked.
@@ -255,7 +287,7 @@ struct CloseScreen: View {
     }
 
     private func close(_ log: Sortie) {
-        guard missing(log).isEmpty else { return }
+        guard missing(log).isEmpty, issues.isEmpty else { return }
         app.updateLog(log.id) { j in
             j["closed"] = true
             j["closedAt"] = Util.now()
@@ -406,7 +438,11 @@ struct SignaturePad: UIViewRepresentable {
             context.coordinator.clearToken = clearToken
             context.coordinator.canvas?.drawing = PKDrawing()
             context.coordinator.original = nil
+            context.coordinator.loadedExisting = ""
             context.coordinator.base?.image = nil
+        }
+        if context.coordinator.loadedExisting != existing {
+            context.coordinator.load(existing)
         }
     }
 
@@ -414,6 +450,8 @@ struct SignaturePad: UIViewRepresentable {
         var parent: SignaturePad
         var canvas: PKCanvasView?
         var base: UIImageView?
+        /// The signature most recently loaded from the document, so Undo can restore it.
+        var loadedExisting = ""
         /// The stored signature: black ink on white, for the PDF.
         var original: UIImage?
         var clearToken: Int
@@ -421,6 +459,7 @@ struct SignaturePad: UIViewRepresentable {
         init(_ parent: SignaturePad) { self.parent = parent; clearToken = parent.clearToken }
 
         func load(_ dataURL: String) {
+            loadedExisting = dataURL
             guard let comma = dataURL.firstIndex(of: ","),
                   let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])),
                   let image = UIImage(data: data) else {

@@ -5,3 +5,4 @@ ios/App/build/
 ios/App/build-device/
 build/
 ios/App/build-sim/
+ios/App/build-mac/

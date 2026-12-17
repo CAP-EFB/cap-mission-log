@@ -4,32 +4,57 @@ import MapKit
 import PhotosUI
 
 /* Fly: the chart filling the screen, with the sortie's controls over it. The
-   checkpoints down the right (the next one marked, done ones with their
-   time), + Checkpoint and + Observation; the OPS status at the top; zoom,
-   centre and the chart switch; OPS check and the flight log at the bottom.
-   The flight log is a sheet that slides up over the map at half or full
-   height: the timeline of checkpoints, observations and OPS checks. */
+   next flight action and grouped Flight / Search checkpoints are down the
+   right; completed flight phases collapse. Search events repeat and any
+   checkpoint can be marked Not used. OPS status is at the top; zoom, centre
+   and the chart switch, OPS normal/flag and the flight log are at the bottom.
+   The log sheet is one chronological timeline of checkpoints, observations
+   and OPS checks. */
 
 // MARK: - What is logged in the air
 
 enum Checkpoints {
-    struct Item { let kind, label, icon: String }
+    enum Group { case flight, search }
+    struct Item {
+        let kind, label, icon: String
+        let group: Group
+        let repeatable: Bool
+    }
+
     static let quick: [Item] = [
-        .init(kind: "engine-start", label: "Engine Start", icon: "power"),
-        .init(kind: "wheels-up", label: "Wheels Up", icon: "airplane.departure"),
-        .init(kind: "in-area", label: "In Area", icon: "arrow.right.to.line"),
-        .init(kind: "on-target", label: "On Target", icon: "scope"),
-        .init(kind: "out-of-area", label: "Out of Area", icon: "arrow.right.square"),
-        .init(kind: "wheels-down", label: "Wheels Down", icon: "airplane.arrival"),
-        .init(kind: "shut-down", label: "Shut Down", icon: "stop.circle")]
+        .init(kind: "engine-start", label: "Engine Start", icon: "power", group: .flight, repeatable: false),
+        .init(kind: "wheels-up", label: "Wheels Up", icon: "airplane.departure", group: .flight, repeatable: false),
+        .init(kind: "in-area", label: "In Area", icon: "arrow.right.to.line", group: .search, repeatable: true),
+        .init(kind: "on-target", label: "On Target", icon: "scope", group: .search, repeatable: true),
+        .init(kind: "out-of-area", label: "Out of Area", icon: "arrow.right.square", group: .search, repeatable: true),
+        .init(kind: "wheels-down", label: "Wheels Down", icon: "airplane.arrival", group: .flight, repeatable: false),
+        .init(kind: "shut-down", label: "Shut Down", icon: "stop.circle", group: .flight, repeatable: false)]
+    static let flight = quick.filter { $0.group == .flight }
+    static let search = quick.filter { $0.group == .search }
     static let timeKey: [String: String] = ["engine-start": "engineStart", "wheels-up": "wheelsUp", "in-area": "inArea",
         "out-of-area": "outOfArea", "wheels-down": "wheelsDown", "shut-down": "shutDown"]
     static let events = ["Engine Start", "Wheels Up", "In Area", "On Target", "Out of Area", "Wheels Down", "Shut Down",
                          "Radio check", "Photo", "Contact", "Divert", "Notes"]
 
-    static func entry(_ log: Sortie, kind: String) -> JSON? { log.entries.first { Util.str($0["kind"]) == kind } }
+    static func entries(_ log: Sortie, kind: String) -> [JSON] {
+        log.entries.filter { Util.str($0["kind"]) == kind && !Util.str($0["time"]).isEmpty }
+    }
+    static func entry(_ log: Sortie, kind: String) -> JSON? { entries(log, kind: kind).first }
+    static func latestEntry(_ log: Sortie, kind: String) -> JSON? { entries(log, kind: kind).last }
+    static func count(_ log: Sortie, kind: String) -> Int { entries(log, kind: kind).count }
+
+    static func isSkipped(_ log: Sortie, kind: String) -> Bool {
+        ((log.json["skippedCheckpoints"] as? [String]) ?? []).contains(kind)
+    }
+
+    /// The next flight phase after the furthest one reached. Search events are
+    /// optional and never hold the flight sequence back.
     static func next(_ log: Sortie) -> Item? {
-        quick.first { q in Util.str(entry(log, kind: q.kind)?["time"]).isEmpty }
+        let phases = flight.filter { !isSkipped(log, kind: $0.kind) }
+        let reached = phases.indices.filter { latestEntry(log, kind: phases[$0].kind) != nil }
+        guard let last = reached.max() else { return phases.first }
+        guard let next = phases.indices.first(where: { $0 > last && latestEntry(log, kind: phases[$0].kind) == nil }) else { return nil }
+        return phases[next]
     }
 }
 
@@ -45,14 +70,21 @@ extension AppState {
         return ("", "", nil)
     }
 
-    /// A checkpoint stamped now; returns its id (nil when it was already there).
+    /// A checkpoint stamped now; returns its id (nil when a one-shot checkpoint was already there).
     @discardableResult
     func stampCheckpoint(_ item: Checkpoints.Item) -> String? {
-        guard let log = activeSortie, Checkpoints.entry(log, kind: item.kind) == nil else { return nil }
+        guard let log = activeSortie else { return nil }
+        guard !log.closed else {
+            Toaster.shared.show("Sortie closed · reopen it on Close to log")
+            return nil
+        }
+        if !item.repeatable, Checkpoints.latestEntry(log, kind: item.kind) != nil { return nil }
         let before = log.json["times"]
         let pos = startPosition(log)
+        let source = pos.fix != nil ? "gps" : (pos.lat.isEmpty && pos.lon.isEmpty ? "pending" : "last")
         var entry: JSON = ["id": Util.uid(), "kind": item.kind, "event": item.label, "time": Zulu.now(),
-                           "hobbs": log.lastHobbs, "lat": pos.lat, "lon": pos.lon, "note": "", "createdAt": Util.now()]
+                           "hobbs": log.lastHobbs, "lat": pos.lat, "lon": pos.lon, "note": "", "createdAt": Util.now(),
+                           "positionSource": source]
         if let f = pos.fix {
             entry["gpsAccuracy"] = Int(f.accuracy.rounded())
             entry["gpsTime"] = Zulu.fmt(Zulu.hhmm(f.at))
@@ -67,7 +99,8 @@ extension AppState {
         if pos.fix == nil, (setting("gpsLive") as? Bool) ?? true { fillPositionLater(entry: id) }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         let logId = log.id
-        Toaster.shared.show(item.label + " logged at " + Zulu.fmt(Util.str(entry["time"])), action: "Undo") {
+        let summary = item.label + " logged · " + Zulu.fmt(Util.str(entry["time"])) + " · " + positionSummary(entry)
+        Toaster.shared.show(summary, action: "Undo") {
             self.updateLog(logId) { j in
                 var d = SortieDoc(root: j)
                 d.set("entries", Sortie(json: j).entries.filter { Util.str($0["id"]) != id })
@@ -78,18 +111,38 @@ extension AppState {
         return id
     }
 
-    /// No fix when it was stamped: fill the position when one arrives (unless typed over).
+    /// How a stored entry's position was obtained, for the log and its feedback.
+    func positionSummary(_ json: JSON) -> String {
+        let lat = Util.str(json["lat"]), lon = Util.str(json["lon"])
+        switch Util.str(json["positionSource"]) {
+        case "gps":
+            if let accuracy = Util.num(json["gpsAccuracy"]) { return "GPS ±\(Int(accuracy.rounded())) m" }
+            return "GPS"
+        case "last": return "last logged position"
+        case "pending": return lat.isEmpty && lon.isEmpty ? "position pending" : "last logged position"
+        case "manual": return "manual position"
+        default:
+            if let accuracy = Util.num(json["gpsAccuracy"]) { return "GPS ±\(Int(accuracy.rounded())) m" }
+            return lat.isEmpty && lon.isEmpty ? "no position" : "position set"
+        }
+    }
+
+    /// No fix when it was stamped: fill the position when one arrives, unless
+    /// the user has since reviewed or edited it.
     func fillPositionLater(entry id: String, observation: Bool = false) {
         LocationService.shared.request { fix in
             guard let fix, let log = self.activeSortie else { return }
             let key = observation ? "observations" : "entries"
             guard let i = log.list(key).firstIndex(where: { Util.str($0["id"]) == id }) else { return }
+            let existing = log.list(key)[i]
+            guard (existing["positionEdited"] as? Bool) != true, Util.str(existing["positionSource"]) != "manual" else { return }
             self.updateLog(log.id) { j in
                 var d = SortieDoc(root: j)
                 d.set("\(key).\(i).lat", Coord.format(fix.lat, isLat: true))
                 d.set("\(key).\(i).lon", Coord.format(fix.lon, isLat: false))
                 d.set("\(key).\(i).gpsAccuracy", Int(fix.accuracy.rounded()))
                 d.set("\(key).\(i).gpsTime", Zulu.fmt(Zulu.hhmm(fix.at)))
+                d.set("\(key).\(i).positionSource", "gps")
                 j = d.root
             }
         }
@@ -97,7 +150,7 @@ extension AppState {
 
     /// Saves an entry from the editor; a checkpoint also sets its time and Hobbs.
     func saveEntry(_ values: JSON, id: String?) {
-        guard let log = activeSortie else { return }
+        guard let log = activeSortie, !log.closed else { return }
         updateLog(log.id) { j in
             var d = SortieDoc(root: j)
             var list = Sortie(json: j).entries
@@ -107,7 +160,12 @@ extension AppState {
                 var e = values
                 e["id"] = Util.uid()
                 e["createdAt"] = Util.now()
+                if e["positionSource"] == nil { e["positionSource"] = "manual" }
                 list.append(e)
+                if Util.str(e["positionSource"]) == "pending", (setting("gpsLive") as? Bool) ?? true {
+                    let newId = Util.str(e["id"])
+                    DispatchQueue.main.async { [weak self] in self?.fillPositionLater(entry: newId) }
+                }
             }
             d.set("entries", list)
             if let key = Checkpoints.timeKey[Util.str(values["kind"])] {
@@ -119,7 +177,7 @@ extension AppState {
     }
 
     func deleteEntry(_ id: String) {
-        guard let log = activeSortie, let i = log.entries.firstIndex(where: { Util.str($0["id"]) == id }) else { return }
+        guard let log = activeSortie, !log.closed, let i = log.entries.firstIndex(where: { Util.str($0["id"]) == id }) else { return }
         let removed = log.entries[i]
         let before = log.json["times"]
         updateLog(log.id) { j in
@@ -145,35 +203,65 @@ extension AppState {
         }
     }
 
-    func addOpsCheck() {
-        guard let log = activeSortie else { return }
+    @discardableResult
+    func addOpsCheck(normal: Bool = true) -> String? {
+        guard let log = activeSortie else { return nil }
+        guard !log.closed else {
+            Toaster.shared.show("Sortie closed · reopen it on Close to log")
+            return nil
+        }
         let last = log.list("ops").last
         let op: JSON = ["id": Util.uid(), "time": Zulu.now(), "hobbs": log.lastHobbs,
-                        "fuel": last?["fuel"] ?? "", "altimeter": last?["altimeter"] ?? "", "normal": true]
+                        "fuel": last?["fuel"] ?? "", "altimeter": last?["altimeter"] ?? "",
+                        "normal": normal, "createdAt": Util.now()]
         updateLog(log.id) { j in j["ops"] = Sortie(json: j).list("ops") + [op] }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         Notify.scheduleOps()
         let logId = log.id, id = Util.str(op["id"])
-        Toaster.shared.show("OPS check recorded at " + Zulu.fmt(Util.str(op["time"])), action: "Undo") {
+        let message = (normal ? "OPS check recorded at " : "OPS issue flagged at ") + Zulu.fmt(Util.str(op["time"]))
+        Toaster.shared.show(message, action: "Undo") {
             self.updateLog(logId) { j in j["ops"] = Sortie(json: j).list("ops").filter { Util.str($0["id"]) != id } }
         }
+        return id
     }
 
-    @discardableResult
-    func addObservation() -> String? {
+    /// A new observation stays a draft until it has text or a photo.
+    func newObservationDraft() -> JSON? {
         guard let log = activeSortie else { return nil }
+        guard !log.closed else {
+            Toaster.shared.show("Sortie closed · reopen it on Close to log")
+            return nil
+        }
         let pos = startPosition(log)
+        let source = pos.fix != nil ? "gps" : (pos.lat.isEmpty && pos.lon.isEmpty ? "pending" : "last")
         var obs: JSON = ["id": Util.uid(), "time": Zulu.now(), "hobbs": log.lastHobbs, "lat": pos.lat, "lon": pos.lon,
-                         "text": "", "photos": [Any](), "createdAt": Util.now()]
+                         "text": "", "photos": [Any](), "createdAt": Util.now(), "positionSource": source]
         if let f = pos.fix {
             obs["gpsAccuracy"] = Int(f.accuracy.rounded())
             obs["gpsTime"] = Zulu.fmt(Zulu.hhmm(f.at))
         }
+        return obs
+    }
+
+    func addObservation(_ obs: JSON) {
+        guard let log = activeSortie, !log.closed else { return }
         updateLog(log.id) { j in j["observations"] = Sortie(json: j).observations + [obs] }
-        let id = Util.str(obs["id"])
-        if pos.fix == nil, (setting("gpsLive") as? Bool) ?? true { fillPositionLater(entry: id, observation: true) }
+        if Util.str(obs["positionSource"]) == "pending", (setting("gpsLive") as? Bool) ?? true {
+            fillPositionLater(entry: Util.str(obs["id"]), observation: true)
+        }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        return id
+    }
+
+    func setCheckpointSkipped(_ logId: String, kind: String, skipped: Bool) {
+        updateLog(logId) { j in
+            var list = (j["skippedCheckpoints"] as? [String]) ?? []
+            if skipped {
+                if !list.contains(kind) { list.append(kind) }
+            } else {
+                list.removeAll { $0 == kind }
+            }
+            j["skippedCheckpoints"] = list
+        }
     }
 
     /// The next OPS check, the interval after the last one.
@@ -602,10 +690,12 @@ struct FlyScreen: View {
     @State private var showLog = false
     @State private var editing: EntryEdit?
     @State private var hobbsFor: String?
-    @State private var observing: String?
+    @State private var observing: ObservationEdit?
+    @State private var showCompleted = false
     private var c: MissionsPalette { .of(dark) }
 
     struct EntryEdit: Identifiable { let id: String; let entryId: String? }
+    struct ObservationEdit: Identifiable { let id: String; let draft: JSON? }
 
     var body: some View {
         if let log = app.activeSortie {
@@ -613,8 +703,18 @@ struct FlyScreen: View {
                 FlyMap(log: log, layer: ChartLayer.current, model: map).ignoresSafeArea(edges: [.horizontal, .bottom])   // under the glass tab bar
                 VStack(alignment: .leading, spacing: 10) {
                     opsChip(log)
+                    if log.closed {
+                        Label("Closed · reopen to log", systemImage: "lock.fill")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14).padding(.vertical, 9)
+                            .glass(in: Capsule())
+                            .environment(\.colorScheme, .dark)
+                    }
                     if let f = gps.fresh {
                         positionCard(f)
+                    } else {
+                        noPositionCard
                     }
                 }
                 .padding(14)
@@ -627,15 +727,26 @@ struct FlyScreen: View {
                     .aboveTabBar()
             }
             .sheet(isPresented: $showLog) {
-                FlightLogSheet(dark: dark, edit: { id in showLog = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editing = EntryEdit(id: id, entryId: id) } },
-                               observe: { id in showLog = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { observing = id } })
+                FlightLogSheet(dark: dark,
+                               edit: { id in showLog = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editing = EntryEdit(id: id, entryId: id) } },
+                               observe: { id in showLog = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { observing = ObservationEdit(id: id, draft: nil) } },
+                               stamp: { item in showLog = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { logCheckpoint(item) } })
                     .presentationDetents([.medium, .large])
                     .presentationDragIndicator(.visible)
             }
             .sheet(item: $editing) { e in EntryEditor(entryId: e.entryId, dark: dark) }
-            .sheet(item: Binding(get: { observing.map { EntryEdit(id: $0, entryId: $0) } }, set: { observing = $0?.id })) { o in
-                ObservationEditor(obsId: o.id, dark: dark)
+            .sheet(item: $observing) { o in
+                ObservationEditor(obsId: o.id, draft: o.draft, dark: dark)
                     .presentationDetents([.medium, .large])
+            }
+            .onAppear {
+                #if DEBUG
+                // Simulator checks: "-showLog YES" opens the timeline, "-newObservation YES" a draft.
+                if UserDefaults.standard.bool(forKey: "showLog") { showLog = true }
+                if UserDefaults.standard.bool(forKey: "newObservation"), let draft = app.newObservationDraft() {
+                    observing = ObservationEdit(id: Util.str(draft["id"]), draft: draft)
+                }
+                #endif
             }
         }
     }
@@ -653,6 +764,23 @@ struct FlyScreen: View {
         .environment(\.colorScheme, .dark)
     }
 
+    private var noPositionCard: some View {
+        let live = (app.setting("gpsLive") as? Bool) ?? true
+        return VStack(alignment: .leading, spacing: 3) {
+            Label(live ? (gps.status.text.isEmpty ? "No GPS fix" : gps.status.text) : "Live GPS is off",
+                  systemImage: live ? "location.slash" : "location.slash.fill")
+                .font(.headline)
+            Text(live ? "New entries use the last logged position until a fix arrives." : "Turn Live GPS on in Settings to stamp new entries.")
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.75))
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .glass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
+    }
+
     private func opsChip(_ log: Sortie) -> some View {
         let ops = log.list("ops")
         let text: String, color: Color
@@ -664,57 +792,154 @@ struct FlyScreen: View {
                 (text, color) = ("OPS check due · last " + Zulu.fmt(t), .orange)
             } else {
                 let next = app.nextOpsDue(log)
-                (text, color) = ("OPS " + ((last["normal"] as? Bool ?? true) ? "normal " : "flagged ") + Zulu.fmt(t) + (next.isEmpty ? "" : " · next " + Zulu.fmt(next)), .green)
+                if (last["normal"] as? Bool ?? true) {
+                    (text, color) = ("OPS normal " + Zulu.fmt(t) + (next.isEmpty ? "" : " · next " + Zulu.fmt(next)), .green)
+                } else {
+                    (text, color) = ("OPS flagged " + Zulu.fmt(t) + (next.isEmpty ? "" : " · next " + Zulu.fmt(next)), .orange)
+                }
             }
         } else {
             (text, color) = ("No OPS checks yet", .gray)
         }
-        return Button { app.addOpsCheck() } label: {
-            HStack(spacing: 8) { Circle().fill(color).frame(width: 9, height: 9); Text(text).font(.subheadline.weight(.semibold)) }
-                .padding(.horizontal, 14).padding(.vertical, 9)
-                .glass(in: Capsule(), interactive: true)
+        return HStack(spacing: 8) {
+            Circle().fill(color).frame(width: 9, height: 9)
+            Text(text).font(.subheadline.weight(.semibold))
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 14).padding(.vertical, 9)
+        .glass(in: Capsule())
         .environment(\.colorScheme, .dark)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("OPS status: " + text)
     }
 
     private func rail(_ log: Sortie) -> some View {
         let next = Checkpoints.next(log)
+        let completed = Checkpoints.flight.filter { Checkpoints.latestEntry(log, kind: $0.kind) != nil || Checkpoints.isSkipped(log, kind: $0.kind) }.count
         return ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 8) {
-                ForEach(Checkpoints.quick, id: \.kind) { q in
-                    let entry = Checkpoints.entry(log, kind: q.kind)
-                    let done = !Util.str(entry?["time"]).isEmpty
-                    Button {
-                        if let entry { editing = EntryEdit(id: Util.str(entry["id"]), entryId: Util.str(entry["id"])) }
-                        else if let id = app.stampCheckpoint(q), (app.setting("hobbsPrompt") as? Bool) ?? true { hobbsFor = id }
-                    } label: {
-                        railLabel(q.label, q.icon, time: done ? Zulu.fmt(Util.str(entry?["time"])) : nil, next: q.kind == next?.kind, done: done)
-                    }
-                    .glassTile(prominent: q.kind == next?.kind, tint: done ? Theme.green : nil)
-                    .popover(isPresented: Binding(get: { hobbsFor != nil && Util.str(Checkpoints.entry(log, kind: q.kind)?["id"]) == hobbsFor },
-                                                  set: { if !$0 { hobbsFor = nil } }), arrowEdge: .trailing) {
-                        if let id = hobbsFor { HobbsKeypad(entryId: id, dark: dark) { hobbsFor = nil } }
-                    }
+            VStack(alignment: .leading, spacing: 10) {
+                if let next {
+                    Text("NEXT").font(.caption2.weight(.heavy)).tracking(1.2).foregroundStyle(.white.opacity(0.75))
+                    Button { activate(next, log) } label: { nextRailLabel(next) }
+                        .glassTile(prominent: true)
+                        .disabled(log.closed)
+                        .accessibilityLabel("Next: \(next.label)")
+                        .accessibilityHint("Logs this checkpoint now")
                 }
-                Button { editing = EntryEdit(id: "new", entryId: nil) } label: { railLabel("+ Checkpoint", "flag", time: nil, next: false, done: false) }
+                railGroup("Flight", Checkpoints.flight.filter {
+                    $0.kind != next?.kind && (showCompleted || (Checkpoints.latestEntry(log, kind: $0.kind) == nil && !Checkpoints.isSkipped(log, kind: $0.kind)))
+                }, log: log)
+                railGroup("Search", Checkpoints.search, log: log)
+                if completed > 0 {
+                    Button { withAnimation { showCompleted.toggle() } } label: {
+                        Text(showCompleted ? "Hide completed" : "Completed · \(completed)")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.8))
+                            .frame(width: 76)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button { editing = EntryEdit(id: "new", entryId: nil) } label: { railLabel("+ Checkpoint", "flag", time: nil, count: 0, skipped: false) }
                     .glassTile()
-                Button { if let id = app.addObservation() { observing = id } } label: {
-                    railLabel("+ Observation", "eye", time: log.observations.isEmpty ? nil : "\(log.observations.count)", next: false, done: false)
+                    .disabled(log.closed)
+                Button {
+                    if let draft = app.newObservationDraft() {
+                        observing = ObservationEdit(id: Util.str(draft["id"]), draft: draft)
+                    }
+                } label: {
+                    railLabel("+ Observation", "eye", time: log.observations.isEmpty ? nil : "\(log.observations.count)", count: 0, skipped: false)
                 }
                 .glassTile()
+                .disabled(log.closed)
             }
         }
         .frame(width: 92)
         .padding(.bottom, 148)   // clear of the bottom bar and the tab bar
+        .popover(isPresented: Binding(get: { hobbsFor != nil }, set: { if !$0 { hobbsFor = nil } }), arrowEdge: .trailing) {
+            if let id = hobbsFor { HobbsKeypad(entryId: id, dark: dark) { hobbsFor = nil } }
+        }
+    }
+
+    private func railGroup(_ title: String, _ items: [Checkpoints.Item], log: Sortie) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !items.isEmpty {
+                Text(title.uppercased()).font(.caption2.weight(.heavy)).tracking(1.1)
+                    .foregroundStyle(.white.opacity(0.7))
+            }
+            ForEach(items, id: \.kind) { q in railButton(q, log) }
+        }
+    }
+
+    private func railButton(_ q: Checkpoints.Item, _ log: Sortie) -> some View {
+        let entry = Checkpoints.latestEntry(log, kind: q.kind)
+        let done = entry != nil
+        let skipped = Checkpoints.isSkipped(log, kind: q.kind)
+        let count = Checkpoints.count(log, kind: q.kind)
+        return Button { activate(q, log) } label: {
+            railLabel(q.label, q.icon, time: done ? Zulu.fmt(Util.str(entry?["time"])) : nil, count: count, skipped: skipped)
+        }
+        .disabled(log.closed)
+        .glassTile(tint: skipped ? .gray : done ? Theme.green : nil)
+        .contextMenu {
+            if let entry {
+                Button { editing = EntryEdit(id: Util.str(entry["id"]), entryId: Util.str(entry["id"])) } label: {
+                    Label("Edit latest", systemImage: "pencil")
+                }
+            }
+            if q.repeatable {
+                Button { logCheckpoint(q) } label: { Label("Log another", systemImage: "plus") }
+            }
+            if skipped {
+                Button { app.setCheckpointSkipped(log.id, kind: q.kind, skipped: false) } label: {
+                    Label("Clear Not used", systemImage: "arrow.uturn.backward")
+                }
+            } else if !done {
+                Button { app.setCheckpointSkipped(log.id, kind: q.kind, skipped: true) } label: {
+                    Label("Skip / Not used", systemImage: "minus.circle")
+                }
+            }
+        }
+        .accessibilityLabel(q.label + (skipped ? ", not used" : done
+            ? ", done at " + Zulu.fmt(Util.str(entry?["time"])) + (count > 1 ? ", \(count) times" : "")
+            : ", not logged"))
+        .accessibilityHint(done && !q.repeatable ? "Opens the latest entry" : q.repeatable ? "Logs another occurrence" : "Logs this checkpoint now")
+    }
+
+    /// One tap logs; a repeatable search event logs another occurrence.
+    private func activate(_ item: Checkpoints.Item, _ log: Sortie) {
+        if item.repeatable || Checkpoints.latestEntry(log, kind: item.kind) == nil {
+            logCheckpoint(item)
+        } else if let entry = Checkpoints.latestEntry(log, kind: item.kind) {
+            editing = EntryEdit(id: Util.str(entry["id"]), entryId: Util.str(entry["id"]))
+        }
+    }
+
+    private func logCheckpoint(_ item: Checkpoints.Item) {
+        guard let log = app.activeSortie else { return }
+        if Checkpoints.isSkipped(log, kind: item.kind) {
+            app.setCheckpointSkipped(log.id, kind: item.kind, skipped: false)
+        }
+        guard let id = app.stampCheckpoint(item) else { return }
+        if (app.setting("hobbsPrompt") as? Bool) ?? true { hobbsFor = id }
+    }
+
+    private func nextRailLabel(_ item: Checkpoints.Item) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: item.icon).font(.system(size: 22, weight: .semibold))
+            Text(item.label).font(.caption.weight(.bold)).lineLimit(1).minimumScaleFactor(0.8)
+            Text("Tap to log").font(.caption2).opacity(0.75)
+        }
+        .frame(width: 76, height: 88)
+        .foregroundStyle(.white)
+        .environment(\.colorScheme, .dark)
     }
 
     /// A square logging tile: icon, label, and the time or count under it.
-    private func railLabel(_ label: String, _ icon: String, time: String?, next: Bool, done: Bool) -> some View {
-        VStack(spacing: 2) {
+    private func railLabel(_ label: String, _ icon: String, time: String?, count: Int, skipped: Bool) -> some View {
+        let status = skipped ? "N/A" : time.map { count > 1 ? "\(count)× · \($0)" : $0 }
+        return VStack(spacing: 2) {
             Image(systemName: icon).font(.system(size: 20, weight: .semibold))
-            Text(label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
-            Text(time ?? " ").font(.caption2.monospacedDigit()).opacity(time == nil ? 0 : 0.8)
+            Text(label).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(status ?? " ").font(.caption2.monospacedDigit()).opacity(status == nil ? 0 : 0.85)
         }
         .frame(width: 69, height: 76)
         .foregroundStyle(.white)
@@ -723,12 +948,23 @@ struct FlyScreen: View {
 
     private func bottomBar(_ log: Sortie) -> some View {
         HStack(alignment: .bottom, spacing: 10) {
-            Button { app.addOpsCheck() } label: { pill("OPS check", "checkmark.circle") }.buttonStyle(.plain)
+            Button { app.addOpsCheck() } label: { pill("Log OPS check", "checkmark.circle") }
+                .buttonStyle(.plain)
+                .disabled(log.closed)
+                .accessibilityHint("Records a normal check now. Undo is offered afterwards.")
+                .contextMenu {
+                    Button { app.addOpsCheck(normal: true) } label: { Label("Log normal", systemImage: "checkmark.circle") }
+                    Button { app.addOpsCheck(normal: false) } label: { Label("Flag issue", systemImage: "exclamationmark.triangle") }
+                }
             Button { showLog = true } label: {
                 pill("Log" + (log.entries.count + log.observations.count > 0 ? " · \(log.entries.count + log.observations.count)" : ""), "list.bullet")
             }
             .buttonStyle(.plain)
+            round("flag") { app.addOpsCheck(normal: false) }
+                .disabled(log.closed)
+                .accessibilityHint("Logs an OPS check marked as an issue")
             Spacer()
+            Rectangle().fill(.white.opacity(0.22)).frame(width: 1, height: 36).padding(.horizontal, 4)
             VStack(spacing: 8) {
                 round("plus") { map.zoom(1) }
                 round("minus") { map.zoom(-1) }
@@ -753,11 +989,13 @@ struct FlyScreen: View {
     }
 
     private func round(_ icon: String, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) {
+        let label = ["plus": "Zoom in", "minus": "Zoom out", "location": "Centre on aircraft", "flag": "Flag OPS issue"][icon] ?? icon
+        return Button(action: run) {
             Image(systemName: icon).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                 .frame(width: 44, height: 44).glass(in: Circle(), interactive: true)
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 
@@ -777,9 +1015,10 @@ struct HobbsKeypad: View {
             let key = Self.tachKey[Util.str(e["kind"])]
             // Shut Down starts from the Engine Start tach, ready to be adjusted upwards
             let tach = key.map { k in !log.s("times." + k).isEmpty ? log.s("times." + k) : k == "tachEnd" ? log.s("times.tachStart") : "" }
-            MeterPad(title: Util.str(e["event"]).isEmpty ? "Hobbs" : Util.str(e["event"]), subtitle: Zulu.fmt(Util.str(e["time"])),
+            MeterPad(title: Util.str(e["event"]).isEmpty ? "Hobbs" : Util.str(e["event"]),
+                     subtitle: Zulu.fmt(Util.str(e["time"])) + " · " + app.positionSummary(e),
                      readings: [MeterPad.Reading(label: "Hobbs", value: Util.str(e["hobbs"]))] + (tach.map { [MeterPad.Reading(label: "Tach", value: $0)] } ?? []),
-                     cancelLabel: "Skip") { values in
+                     cancelLabel: "Save without Hobbs") { values in
                 if let values {
                     var v = e
                     v["hobbs"] = values[0]
@@ -807,6 +1046,10 @@ struct EntryEditor: View {
     @State private var event = ""
     @State private var note = ""
     @State private var gpsText = ""
+    @State private var positionSource = "pending"
+    @State private var positionEdited = false
+    @State private var originalLat = ""
+    @State private var originalLon = ""
     @State private var loaded = false
 
     var body: some View {
@@ -839,9 +1082,19 @@ struct EntryEditor: View {
                     if !gpsText.isEmpty { Text(gpsText).font(.caption).foregroundStyle(.secondary) }
                 } footer: { Text("Position is filled from GPS when there is a fix, otherwise from your last entry. Overwrite it if it is wrong.") }
                 Section {
-                    TextField("Event", text: $event)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack { ForEach(Checkpoints.events, id: \.self) { e in Button(e) { event = e }.glassButton().controlSize(.small) } }
+                    if entryId == nil {
+                        TextField("Event", text: $event)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack { ForEach(Checkpoints.events, id: \.self) { e in Button(e) { event = e }.glassButton().controlSize(.small) } }
+                        }
+                    } else {
+                        // An entry's type is fixed once logged; only its time,
+                        // position and remarks can be corrected.
+                        HStack {
+                            Text("Event")
+                            Spacer()
+                            Text(event.isEmpty ? "Log entry" : event).foregroundStyle(.secondary)
+                        }
                     }
                     TextField("Remarks", text: $note, axis: .vertical).lineLimit(2...6)
                 }
@@ -851,6 +1104,7 @@ struct EntryEditor: View {
                     }
                 }
             }
+            .disabled(app.activeSortie?.closed ?? false)
             .navigationTitle(entryId == nil ? "New log entry" : "Edit log entry")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -881,11 +1135,18 @@ struct EntryEditor: View {
         if let id = entryId, let e = log.entries.first(where: { Util.str($0["id"]) == id }) {
             kind = Util.str(e["kind"]); time = Util.str(e["time"]); hobbs = Util.str(e["hobbs"])
             lat = Util.str(e["lat"]); lon = Util.str(e["lon"]); event = Util.str(e["event"]); note = Util.str(e["note"])
+            positionSource = Util.str(e["positionSource"])
+            if positionSource.isEmpty { positionSource = e["gpsAccuracy"] != nil ? "gps" : (lat.isEmpty && lon.isEmpty ? "pending" : "manual") }
+            positionEdited = (e["positionEdited"] as? Bool) ?? false
+            gpsText = app.positionSummary(e)
         } else {
             let p = app.startPosition(log)
             time = Zulu.now(); hobbs = log.lastHobbs; lat = p.lat; lon = p.lon
-            if let f = p.fix { gpsText = "GPS ±\(Int(f.accuracy.rounded())) m" }
+            positionSource = p.fix != nil ? "gps" : (p.lat.isEmpty && p.lon.isEmpty ? "pending" : "last")
+            gpsText = positionSource == "gps" ? "GPS" : (positionSource == "last" ? "Last logged position" : "Position pending")
         }
+        originalLat = Coord.parse(lat, isLat: true).map { Coord.format($0, isLat: true) } ?? lat
+        originalLon = Coord.parse(lon, isLat: false).map { Coord.format($0, isLat: false) } ?? lon
     }
 
     private func save() {
@@ -895,9 +1156,22 @@ struct EntryEditor: View {
         if !la.isEmpty && Coord.parse(la, isLat: true) == nil { Toaster.shared.show("Latitude is not valid"); return }
         if !lo.isEmpty && Coord.parse(lo, isLat: false) == nil { Toaster.shared.show("Longitude is not valid"); return }
         let norm = { (s: String, isLat: Bool) in Coord.parse(s, isLat: isLat).map { Coord.format($0, isLat: isLat) } ?? s }
-        app.saveEntry(["time": t, "hobbs": hobbs.trimmingCharacters(in: .whitespaces), "lat": norm(la, true), "lon": norm(lo, false),
-                       "event": event.trimmingCharacters(in: .whitespaces).isEmpty ? "Log entry" : event.trimmingCharacters(in: .whitespaces),
-                       "note": note.trimmingCharacters(in: .whitespacesAndNewlines), "kind": kind], id: entryId)
+        let normLat = norm(la, true), normLon = norm(lo, false)
+        var source = positionSource
+        var edited = positionEdited
+        if normLat != originalLat || normLon != originalLon {
+            source = "manual"
+            edited = true
+        } else if entryId != nil {
+            // Opening and saving an existing entry is a review of its position.
+            edited = true
+        }
+        var values: JSON = ["time": t, "hobbs": hobbs.trimmingCharacters(in: .whitespaces), "lat": normLat, "lon": normLon,
+                            "event": event.trimmingCharacters(in: .whitespaces).isEmpty ? "Log entry" : event.trimmingCharacters(in: .whitespaces),
+                            "note": note.trimmingCharacters(in: .whitespacesAndNewlines), "kind": kind,
+                            "positionSource": source]
+        if edited { values["positionEdited"] = true }
+        app.saveEntry(values, id: entryId)
         dismiss()
     }
 }
@@ -908,101 +1182,169 @@ struct ObservationEditor: View {
     @ObservedObject var app = AppState.shared
     @Environment(\.dismiss) private var dismiss
     let obsId: String
+    let draft: JSON?
     let dark: Bool
+    @State private var local: JSON
     @State private var camera = false
     @State private var picked: PhotosPickerItem?
     @State private var viewing: UIImage?
 
+    private var isDraft: Bool { draft != nil }
     private var index: Int? { app.activeSortie?.observations.firstIndex { Util.str($0["id"]) == obsId } }
+
+    init(obsId: String, draft: JSON?, dark: Bool) {
+        self.obsId = obsId
+        self.draft = draft
+        self.dark = dark
+        _local = State(initialValue: draft ?? [:])
+    }
 
     var body: some View {
         NavigationStack {
-            if let log = app.activeSortie, let i = index {
-                let obs = log.observations[i]
-                let photos = (obs["photos"] as? [JSON]) ?? []
-                Form {
-                    Section {
-                        HStack {
-                            Text(Zulu.fmt(Util.str(obs["time"]))).monospacedDigit()
-                            Spacer()
-                            let where_ = [Util.str(obs["lat"]), Util.str(obs["lon"])].filter { !$0.isEmpty }.joined(separator: "  ")
-                            Text(where_.isEmpty ? "No position yet" : where_ + (obs["gpsAccuracy"] != nil ? " · ±\(Util.str(obs["gpsAccuracy"])) m" : ""))
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                        TextField("What did you see? Include altitude, heading, and anything distinctive.",
-                                  text: Binding(get: { Util.str(app.activeSortie?.observations[safe: i]?["text"]) },
-                                                set: { app.setLog(log.id, "observations.\(i).text", $0) }), axis: .vertical)
-                            .lineLimit(3...10)
-                        HStack {
-                            Text("Hobbs")
-                            Spacer()
-                            MeterField(label: "Hobbs", value: Util.str(app.activeSortie?.observations[safe: i]?["hobbs"]),
-                                       suggestion: log.lastHobbs) { app.setLog(log.id, "observations.\(i).hobbs", $0) }
-                        }
-                    }
-                    Section {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 10) {
-                                ForEach(Array(photos.enumerated()), id: \.offset) { pi, p in
-                                    if let img = Photos.image(Util.str(p["thumb"]).isEmpty ? Util.str(p["data"]) : Util.str(p["thumb"])) {
-                                        Image(uiImage: img).resizable().scaledToFill().frame(width: 96, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
-                                            .onTapGesture { viewing = Photos.image(Util.str(p["data"])) }
-                                            .contextMenu {
-                                                Button(role: .destructive) {
-                                                    app.setLog(log.id, "observations.\(i).photos", photos.enumerated().filter { $0.offset != pi }.map(\.element))
-                                                } label: { Label("Remove photo", systemImage: "trash") }
-                                            }
-                                    }
+            if let log = app.activeSortie {
+                let obs = isDraft ? local : (index.flatMap { log.observations[safe: $0] } ?? [:])
+                if !obs.isEmpty {
+                    let photos = (obs["photos"] as? [JSON]) ?? []
+                    Form {
+                        Section {
+                            HStack {
+                                Text(Zulu.fmt(Util.str(obs["time"]))).monospacedDigit()
+                                Spacer()
+                                Text(app.positionSummary(obs))
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                            TextField("What did you see? Include altitude, heading, and anything distinctive.",
+                                      text: binding("text", log: log), axis: .vertical)
+                                .lineLimit(3...10)
+                            HStack {
+                                Text("Hobbs")
+                                Spacer()
+                                MeterField(label: "Hobbs", value: Util.str(obs["hobbs"]), suggestion: log.lastHobbs) {
+                                    set("hobbs", $0, log: log)
                                 }
                             }
                         }
-                        if photos.count < Photos.max {
-                            HStack {
-                                Button { camera = true } label: { Label("Camera", systemImage: "camera") }
-                                Spacer()
-                                PhotosPicker(selection: $picked, matching: .images) { Label("Photo library", systemImage: "photo") }
+                        Section {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 10) {
+                                    ForEach(Array(photos.enumerated()), id: \.offset) { pi, p in
+                                        if let img = Photos.image(Util.str(p["thumb"]).isEmpty ? Util.str(p["data"]) : Util.str(p["thumb"])) {
+                                            Image(uiImage: img).resizable().scaledToFill().frame(width: 96, height: 72).clipShape(RoundedRectangle(cornerRadius: 10))
+                                                .onTapGesture { viewing = Photos.image(Util.str(p["data"])) }
+                                                .contextMenu {
+                                                    Button(role: .destructive) {
+                                                        setPhotos(photos.enumerated().filter { $0.offset != pi }.map(\.element), log: log)
+                                                        Toaster.shared.show("Photo removed", action: "Undo") {
+                                                            setPhotos(photos, log: log)
+                                                        }
+                                                    } label: { Label("Remove photo", systemImage: "trash") }
+                                                }
+                                        }
+                                    }
+                                }
                             }
-                        } else {
-                            Text("Up to \(Photos.max) photos per observation").font(.caption).foregroundStyle(.secondary)
+                            if photos.count < Photos.max {
+                                HStack {
+                                    Button { camera = true } label: { Label("Camera", systemImage: "camera") }
+                                    Spacer()
+                                    PhotosPicker(selection: $picked, matching: .images) { Label("Photo library", systemImage: "photo") }
+                                }
+                            } else {
+                                Text("Up to \(Photos.max) photos per observation").font(.caption).foregroundStyle(.secondary)
+                            }
+                        } header: { Text("Photos") }
+                        Section {
+                            Button(role: .destructive) { discard(log: log, obs: obs) } label: {
+                                Label(isDraft ? "Discard draft" : "Discard observation", systemImage: "trash")
+                            }
                         }
-                    } header: { Text("Photos") }
-                    Section {
-                        Button(role: .destructive) {
-                            dismiss()
-                            app.updateLog(log.id) { j in j["observations"] = Sortie(json: j).observations.filter { Util.str($0["id"]) != obsId } }
-                            Toaster.shared.show("Observation discarded")
-                        } label: { Label("Discard observation", systemImage: "trash") }
                     }
-                }
-                .navigationTitle("Observation \(i + 1)")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.fontWeight(.bold) } }
-                .sheet(isPresented: $camera) { CameraPicker { img in camera = false; if let img { add(img) } }.ignoresSafeArea() }
-                .onChange(of: picked) { item in
-                    guard let item else { return }
-                    item.loadTransferable(type: Data.self) { result in
-                        if case let .success(data?) = result, let img = UIImage(data: data) { DispatchQueue.main.async { add(img) } }
+                    .disabled(log.closed)
+                    .navigationTitle("Observation " + (isDraft ? "\((log.observations.count) + 1)" : "\((index ?? 0) + 1)"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { finish(log: log) }.fontWeight(.bold)
+                        }
                     }
-                    picked = nil
-                }
-                .fullScreenCover(item: Binding(get: { viewing.map { PhotoBox(image: $0) } }, set: { viewing = $0?.image })) { box in
-                    ZStack(alignment: .topTrailing) {
-                        Color.black.ignoresSafeArea()
-                        Image(uiImage: box.image).resizable().scaledToFit()
-                        Button { viewing = nil } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle).foregroundStyle(.white) }.padding()
+                    .sheet(isPresented: $camera) { CameraPicker { img in camera = false; if let img { add(img, log: log) } }.ignoresSafeArea() }
+                    .onChange(of: picked) { item in
+                        guard let item else { return }
+                        item.loadTransferable(type: Data.self) { result in
+                            if case let .success(data?) = result, let img = UIImage(data: data) {
+                                DispatchQueue.main.async { add(img, log: log) }
+                            }
+                        }
+                        picked = nil
                     }
+                    .fullScreenCover(item: Binding(get: { viewing.map { PhotoBox(image: $0) } }, set: { viewing = $0?.image })) { box in
+                        ZStack(alignment: .topTrailing) {
+                            Color.black.ignoresSafeArea()
+                            Image(uiImage: box.image).resizable().scaledToFit()
+                            Button { viewing = nil } label: { Image(systemName: "xmark.circle.fill").font(.largeTitle).foregroundStyle(.white) }.padding()
+                        }
+                    }
+                } else {
+                    Text("Observation not found").foregroundStyle(.secondary).padding()
                 }
             }
         }
         .preferredColorScheme(dark ? .dark : .light)
     }
 
+    private func binding(_ key: String, log: Sortie) -> Binding<String> {
+        Binding(get: {
+            if isDraft { return Util.str(local[key]) }
+            guard let i = index else { return "" }
+            return Util.str(app.activeSortie?.observations[safe: i]?[key])
+        }, set: { value in
+            set(key, value, log: log)
+        })
+    }
+
+    private func set(_ key: String, _ value: Any, log: Sortie) {
+        if isDraft { local[key] = value }
+        else if let i = index { app.setLog(log.id, "observations.\(i).\(key)", value) }
+    }
+
+    private func setPhotos(_ photos: [JSON], log: Sortie) {
+        if isDraft { local["photos"] = photos }
+        else if let i = index { app.setLog(log.id, "observations.\(i).photos", photos) }
+    }
+
+    private func finish(log: Sortie) {
+        if isDraft {
+            let text = Util.str(local["text"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            let photos = (local["photos"] as? [JSON]) ?? []
+            if !text.isEmpty || !photos.isEmpty { app.addObservation(local) }
+        }
+        dismiss()
+    }
+
+    private func discard(log: Sortie, obs: JSON) {
+        guard !isDraft else { dismiss(); return }
+        let at = index ?? 0
+        dismiss()
+        app.updateLog(log.id) { j in j["observations"] = Sortie(json: j).observations.filter { Util.str($0["id"]) != obsId } }
+        Toaster.shared.show("Observation discarded", action: "Undo") {
+            app.updateLog(log.id) { j in
+                var list = Sortie(json: j).observations
+                list.insert(obs, at: min(at, list.count))
+                j["observations"] = list
+            }
+        }
+    }
+
     struct PhotoBox: Identifiable { let id = UUID(); let image: UIImage }
 
-    private func add(_ image: UIImage) {
-        guard let log = app.activeSortie, let i = index, let record = Photos.record(image) else { Toaster.shared.show("Could not add that photo"); return }
-        let photos = ((log.observations[i]["photos"] as? [JSON]) ?? []) + [record]
-        app.setLog(log.id, "observations.\(i).photos", photos)
+    private func add(_ image: UIImage, log: Sortie) {
+        guard let record = Photos.record(image) else { Toaster.shared.show("Could not add that photo"); return }
+        let obs: JSON
+        if isDraft { obs = local }
+        else if let i = index { obs = log.observations[i] }
+        else { return }
+        let photos = (obs["photos"] as? [JSON]) ?? []
+        setPhotos(photos + [record], log: log)
         Toaster.shared.show("Photo added")
     }
 }
@@ -1018,6 +1360,8 @@ struct FlightLogSheet: View {
     let dark: Bool
     let edit: (String) -> Void
     let observe: (String) -> Void
+    let stamp: (Checkpoints.Item) -> Void
+    @State private var expandedOps: Int?
 
     enum Item: Identifiable {
         case entry(JSON), obs(JSON, Int), ops(JSON, Int)
@@ -1048,7 +1392,7 @@ struct FlightLogSheet: View {
                         }
                         ForEach(items) { row($0, log: log) }
                         if let next = Checkpoints.next(log), !log.closed {
-                            Button { app.stampCheckpoint(next) } label: {
+                            Button { stamp(next) } label: {
                                 HStack {
                                     Text("Next").font(.caption.monospacedDigit()).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
                                     Image(systemName: next.icon).foregroundStyle(.secondary)
@@ -1059,12 +1403,14 @@ struct FlightLogSheet: View {
                                 }
                             }
                         }
-                    }
-                    Section("OPS checks") {
-                        ForEach(Array(log.list("ops").enumerated()), id: \.offset) { i, op in opsRow(log, op, i) }
                         Button { app.addOpsCheck() } label: { Label("Record OPS check", systemImage: "plus.circle") }
+                            .contextMenu {
+                                Button { app.addOpsCheck(normal: true) } label: { Label("Log normal", systemImage: "checkmark.circle") }
+                                Button { app.addOpsCheck(normal: false) } label: { Label("Flag issue", systemImage: "exclamationmark.triangle") }
+                            }
                     }
                 }
+                .disabled(log.closed)
                 .navigationTitle("Flight log")
                 .navigationBarTitleDisplayMode(.inline)
             }
@@ -1113,8 +1459,7 @@ struct FlightLogSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(Util.str(e["event"]).isEmpty ? "Log entry" : Util.str(e["event"])).font(.body.weight(.semibold))
                         let meta = [Util.str(e["hobbs"]).isEmpty ? "" : "Hobbs " + Util.str(e["hobbs"]),
-                                    [Util.str(e["lat"]), Util.str(e["lon"])].filter { !$0.isEmpty }.joined(separator: " "),
-                                    e["gpsAccuracy"] == nil ? "" : "±\(Util.str(e["gpsAccuracy"])) m"].filter { !$0.isEmpty }
+                                    app.positionSummary(e)].filter { !$0.isEmpty }
                         if !meta.isEmpty { Text(meta.joined(separator: " · ")).font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
                         if !Util.str(e["note"]).isEmpty { Text(Util.str(e["note"])).font(.caption) }
                     }
@@ -1130,6 +1475,7 @@ struct FlightLogSheet: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Observation \(i + 1)").font(.body.weight(.semibold))
                         Text(Util.str(o["text"]).isEmpty ? "No note yet. Tap to add one." : Util.str(o["text"])).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        Text(app.positionSummary(o)).font(.caption2).foregroundStyle(.secondary)
                         let photos = (o["photos"] as? [JSON]) ?? []
                         if !photos.isEmpty { Label("\(photos.count) photo\(photos.count == 1 ? "" : "s")", systemImage: "photo").font(.caption) }
                     }
@@ -1137,12 +1483,23 @@ struct FlightLogSheet: View {
             }
             .foregroundStyle(.primary)
         case let .ops(op, i):
-            HStack {
-                Text(Zulu.fmt(Util.str(op["time"]))).font(.subheadline.monospacedDigit()).frame(width: 52, alignment: .leading)
-                Image(systemName: (op["normal"] as? Bool ?? true) ? "checkmark.circle" : "exclamationmark.triangle").foregroundStyle((op["normal"] as? Bool ?? true) ? .green : .orange).frame(width: 22)
-                Text("OPS check \(i + 1)").font(.body.weight(.semibold))
-                Spacer()
-                Text((op["normal"] as? Bool ?? true) ? "Normal" : "Flagged").font(.caption).foregroundStyle(.secondary)
+            VStack(spacing: 8) {
+                Button {
+                    expandedOps = expandedOps == i ? nil : i
+                } label: {
+                    HStack {
+                        Text(Zulu.fmt(Util.str(op["time"]))).font(.subheadline.monospacedDigit()).frame(width: 52, alignment: .leading)
+                        Image(systemName: (op["normal"] as? Bool ?? true) ? "checkmark.circle" : "exclamationmark.triangle")
+                            .foregroundStyle((op["normal"] as? Bool ?? true) ? .green : .orange).frame(width: 22)
+                        Text("OPS check \(i + 1)").font(.body.weight(.semibold))
+                        Spacer()
+                        Text((op["normal"] as? Bool ?? true) ? "Normal" : "Flagged").font(.caption).foregroundStyle(.secondary)
+                        Image(systemName: expandedOps == i ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+                if expandedOps == i { opsRow(log, op, i) }
             }
         }
     }

@@ -229,7 +229,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         view.isHidden = !visible
         if visible { view.becomeFirstResponder() } else { view.resignFirstResponder() }
         if #available(iOS 14.0, *), let picker = toolPicker as? PKToolPicker {
-            picker.setVisible(visible && !paletteHeld, forFirstResponder: view)
+            picker.setVisible(visible && !paletteHeld && !readOnly, forFirstResponder: view)
         }
         if visible {
             letTapsThrough(view.window)
@@ -239,6 +239,7 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
 
     /// Hidden while something of ours is open over the page: page updates in the meantime keep it hidden.
     private var paletteHeld = false
+    private var readOnly = false
 
     /// Hides or shows Apple's tool palette without leaving the page (the canvas stays first responder).
     func setPalette(_ visible: Bool) {
@@ -246,6 +247,15 @@ final class SketchPad: NSObject, PKCanvasViewDelegate {
         guard let view = canvas, #available(iOS 14.0, *), let picker = toolPicker as? PKToolPicker else { return }
         picker.setVisible(visible, forFirstResponder: view)
         if visible { view.becomeFirstResponder() }
+    }
+
+    /// A closed sortie keeps pan and zoom but cannot take new ink.
+    func setReadOnly(_ readOnly: Bool) {
+        self.readOnly = readOnly
+        canvas?.drawingGestureRecognizer.isEnabled = !readOnly
+        if readOnly, #available(iOS 14.0, *), let picker = toolPicker as? PKToolPicker, let view = canvas {
+            picker.setVisible(false, forFirstResponder: view)
+        }
     }
 
     /// While the canvas is first responder (which the tool palette needs), UIKit puts a
@@ -1059,7 +1069,7 @@ struct MissionsScreen: View {
                     Spacer()
                     Button { model.send("missionDetails", m.id) } label: {
                         Image(systemName: "ellipsis").font(.headline).foregroundStyle(.white)
-                            .frame(width: 38, height: 38).background(.white.opacity(0.14), in: Circle())
+                            .frame(width: 44, height: 44).background(.white.opacity(0.14), in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Mission details")
@@ -1233,9 +1243,9 @@ struct MissionsScreen: View {
     }
 
     @ViewBuilder private func sortieRow(_ s: MissionsData.Sortie, in m: MissionsData.Mission) -> some View {
-        // a tap makes the sortie current; the ellipsis opens its replay and file actions
+        // Tapping opens the sortie at its current stage; the actions menu can instead just make it current.
         HStack(spacing: 6) {
-            Button { if !s.current { model.send("selectSortie", s.id) } } label: {
+            Button { model.send("openSortie", s.id) } label: {
                 HStack(spacing: 12) {
                     statusIcon(s.status, size: 34)
                     VStack(alignment: .leading, spacing: 3) {
@@ -1245,8 +1255,8 @@ struct MissionsScreen: View {
                             if !s.status.isEmpty {
                                 Text(s.status).font(.caption2.weight(.bold))
                                     .padding(.horizontal, 7).padding(.vertical, 2)
-                                    .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
-                                    .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+                                    .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : s.status == "Closed" ? c.line : c.greenSoft))
+                                    .foregroundStyle(s.status == "Flying" ? c.blue : s.status == "Closed" ? c.muted : c.green)
                             }
                         }
                         Text(sortieLine(s).isEmpty ? "Not flown yet" : sortieLine(s))
@@ -1262,8 +1272,13 @@ struct MissionsScreen: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("\(s.label), \(s.status.isEmpty ? "not flown" : s.status)")
+            .accessibilityHint("Opens \(s.next)")
             Menu {
                 Button { model.send("openSortie", s.id) } label: { Label("Open", systemImage: "arrow.right.circle") }
+                if !s.current {
+                    Button { model.send("selectSortie", s.id) } label: { Label("Make current", systemImage: "checkmark.circle") }
+                }
                 if !m.closed {
                     Button { model.send("copySortie", s.id) } label: { Label("Copy sortie", systemImage: "doc.on.doc") }
                 }
@@ -1278,7 +1293,7 @@ struct MissionsScreen: View {
                 Button(role: .destructive) { deleting = s } label: { Label("Delete sortie", systemImage: "trash") }
             } label: {
                 Image(systemName: "ellipsis").font(.headline).foregroundStyle(c.muted)
-                    .frame(width: 34, height: 34).contentShape(Rectangle())
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Sortie actions")
@@ -1292,6 +1307,9 @@ struct MissionsScreen: View {
         }
         .contextMenu {
             Button { model.send("openSortie", s.id) } label: { Label("Open", systemImage: "arrow.right.circle") }
+            if !s.current {
+                Button { model.send("selectSortie", s.id) } label: { Label("Make current", systemImage: "checkmark.circle") }
+            }
             if !m.closed {
                 Button { model.send("copySortie", s.id) } label: { Label("Copy sortie", systemImage: "doc.on.doc") }
             }
@@ -1346,8 +1364,8 @@ struct SortiePickerView: View {
                                         if !s.status.isEmpty {
                                             Text(s.status).font(.caption2.weight(.bold))
                                                 .padding(.horizontal, 7).padding(.vertical, 2)
-                                                .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : c.greenSoft))
-                                                .foregroundStyle(s.status == "Flying" ? c.blue : c.green)
+                                                .background(Capsule().fill(s.status == "Flying" ? c.blueSoft : s.status == "Closed" ? c.line : c.greenSoft))
+                                                .foregroundStyle(s.status == "Flying" ? c.blue : s.status == "Closed" ? c.muted : c.green)
                                         }
                                     }
                                     Text(s.meta).font(.footnote).foregroundStyle(c.muted).lineLimit(1)

@@ -88,11 +88,12 @@ struct MenuView: View {
 struct SettingsView: View {
     @ObservedObject var app = AppState.shared
     @State private var confirmErase = false
+    @State private var eraseText = ""
 
     var body: some View {
         Form {
             Section {
-                Picker("Appearance", selection: Binding(get: { Util.str(app.setting("theme")).isEmpty ? "auto" : Util.str(app.setting("theme")) },
+                Picker("Appearance", selection: Binding(get: { app.themeChoice },
                                                         set: { app.setSetting("theme", $0) })) {
                     Text("Auto").tag("auto"); Text("Light").tag("light"); Text("Dark").tag("dark")
                 }
@@ -108,12 +109,32 @@ struct SettingsView: View {
                 toggle("Hobbs keypad", "Ask for Hobbs after each checkpoint", "hobbsPrompt", true)
             }
             Section {
-                Button(role: .destructive) { confirmErase = true } label: { Label("Erase all logs on this iPad", systemImage: "trash") }
-            } footer: { Text("Stored on this iPad only. Deleting the app deletes them — export a backup after each mission.") }
+                Button { Backup.export() } label: { Label("Export backup", systemImage: "square.and.arrow.up") }
+            } footer: {
+                if let at = app.lastBackupAt, at > 0 {
+                    Text("Last backup: \(Date(timeIntervalSince1970: at / 1000).formatted(date: .abbreviated, time: .shortened))")
+                } else {
+                    Text("No backup exported yet. Logs are stored on this iPad only; deleting the app deletes them.")
+                }
+            }
+            Section {
+                Button(role: .destructive) { eraseText = ""; confirmErase = true } label: { Label("Erase all logs on this iPad", systemImage: "trash") }
+            } footer: { Text("Erase is permanent. Export a backup first if you need one.") }
         }
         .navigationTitle("Settings")
-        .confirmationDialog("Erase every log stored on this iPad? Export a backup first if you need one.", isPresented: $confirmErase, titleVisibility: .visible) {
-            Button("Erase all logs", role: .destructive) { app.eraseAll(); Toaster.shared.show("All logs erased") }
+        .alert("Erase every log on this iPad?", isPresented: $confirmErase) {
+            TextField("Type ERASE", text: $eraseText)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+            Button("Export backup first") { Backup.export() }
+            Button("Erase all logs", role: .destructive) {
+                app.eraseAll()
+                Toaster.shared.show("All logs erased")
+            }
+            .disabled(eraseText != "ERASE")
+            Button("Cancel", role: .cancel) { eraseText = "" }
+        } message: {
+            Text("This cannot be undone. Type ERASE to confirm, or export a backup first.")
         }
     }
 
@@ -137,8 +158,8 @@ struct HelpView: View {
     var body: some View {
         List {
             Section("In the air") {
-                item("Checkpoint buttons", "Tap Engine Start, Wheels Up, In Area, etc. The time is stamped and a keypad asks for Hobbs, starting from the last reading. Engine Start and Shut Down also set the times on Debrief.")
-                item("OPS rhythm", "Record a check every 30 minutes. Fuel and altimeter carry forward; Fly warns you when one is due.")
+                item("Checkpoint buttons", "Tap the next flight action, or a Flight or Search checkpoint. Flight phases follow the furthest one reached; search events can repeat. Long-press a checkpoint to edit the latest, log another, or mark it Not used. The time and position source are shown, and a keypad asks for Hobbs, starting from the last reading. Engine Start and Shut Down also set the times on Debrief.")
+                item("OPS rhythm", "Tap OPS check for a normal check, or the flag button for an issue. Fuel and altimeter carry forward; Fly warns you when the next one is due.")
                 item("Positions", "Stored as degrees and decimal minutes (N 35° 30.00′). Type them that way, as decimal degrees (35.5) or as degrees, minutes and seconds (35 30 00); the line under each field shows the other forms.")
                 item("GPS positions", "The header shows the GPS status and accuracy. Checkpoints, new entries and observations start at the current position; with no fix they start at the last one logged.")
                 item("Observation photos", "Use the camera or the photo library. Up to six per observation; photos appear in the PDF.")

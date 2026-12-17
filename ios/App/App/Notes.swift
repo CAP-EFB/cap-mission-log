@@ -163,7 +163,9 @@ struct NotesTextView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UITextView {
         let tv = UITextView()
-        tv.font = UIFont.preferredFont(forTextStyle: .body).withSize(18)
+        let base = UIFont.systemFont(ofSize: 18)
+        tv.font = UIFontMetrics(forTextStyle: .body).scaledFont(for: base)
+        tv.adjustsFontForContentSizeCategory = true
         tv.backgroundColor = .clear
         tv.textContainerInset = UIEdgeInsets(top: 18, left: 16, bottom: 120, right: 16)
         tv.alwaysBounceVertical = true
@@ -174,6 +176,11 @@ struct NotesTextView: UIViewRepresentable {
         tap.delegate = context.coordinator
         tap.cancelsTouchesInView = false   // the text view still gets every tap: focus, double-tap to select, the menu
         tv.addGestureRecognizer(tap)
+        let caret = context.coordinator.caretTap
+        caret.addTarget(context.coordinator, action: #selector(Coordinator.caretTapped(_:)))
+        caret.delegate = context.coordinator
+        tv.addGestureRecognizer(caret)
+        context.coordinator.deferSystemTap(tv)
         editor.view = tv
         return tv
     }
@@ -203,23 +210,42 @@ struct NotesTextView: UIViewRepresentable {
         let editor: NotesEditor
         init(_ editor: NotesEditor) { self.editor = editor }
 
-        func textViewDidChange(_ tv: UITextView) {
-            tapAt = nil   // typing ends the tap's correction
-            editor.changed(tv.text)
-        }
+        func textViewDidChange(_ tv: UITextView) { editor.changed(tv.text) }
 
-        private var tapAt: (point: CGPoint, at: Date)?
+        // MARK: the cursor where the finger was
 
-        func textViewDidChangeSelection(_ tv: UITextView) { place(tv) }
+        /// iOS's own single tap puts the cursor at the nearest word edge. This tap goes first
+        /// and, when it applies, puts the cursor on the tapped character instead; the text
+        /// view's single tap waits for it to decline, so the word edge is never shown.
+        let caretTap = UITapGestureRecognizer()
 
-        /// Puts a caret the text view has just set at the tapped character, within a moment of the tap.
-        private func place(_ tv: UITextView) {
-            guard let tap = tapAt else { return }
-            guard Date().timeIntervalSince(tap.at) < 0.35 else { tapAt = nil; return }
-            guard tv.isFirstResponder, tv.selectedRange.length == 0, let at = tv.closestPosition(to: tap.point),
-                  tv.offset(from: tv.beginningOfDocument, to: at) != tv.selectedRange.location else { return }
+        @objc func caretTapped(_ g: UITapGestureRecognizer) {
+            guard let tv = g.view as? UITextView, let at = tv.closestPosition(to: g.location(in: tv)) else { return }
+            if !tv.isFirstResponder { tv.becomeFirstResponder() }
             tv.selectedTextRange = tv.textRange(from: at, to: at)
         }
+
+        /// Ours: a tap in the text that is not on the cursor and not on a selection. Theirs: a tap on
+        /// the cursor (the edit menu), on or around a selection, and everything below the text.
+        private func caretTapApplies(_ tv: UITextView, _ point: CGPoint) -> Bool {
+            let used = tv.layoutManager.usedRect(for: tv.textContainer).maxY + tv.textContainerInset.top
+            guard point.y <= used else { return false }
+            guard tv.isFirstResponder else { return true }
+            guard tv.selectedRange.length == 0, let range = tv.selectedTextRange else { return false }
+            return !tv.caretRect(for: range.start).insetBy(dx: -22, dy: -10).contains(point)
+        }
+
+        /// The text view's own ways of placing a cursor on a tap (the single tap, the tap-and-a-half, and
+        /// the press that refines into a drag) wait for ours to decline. A drag or a hold makes ours fail
+        /// at once, so dragging the cursor is unchanged. Its recognizers are made again when editing starts.
+        func deferSystemTap(_ tv: UITextView) {
+            let placing = ["UITextInteractionNameSingleTap", "UITextInteractionNameTapAndAHalf", "UITextInteractionNameInteractiveRefinement"]
+            for g in tv.gestureRecognizers ?? [] where g !== caretTap && placing.contains(g.name ?? "") {
+                g.require(toFail: caretTap)
+            }
+        }
+
+        func textViewDidBeginEditing(_ tv: UITextView) { deferSystemTap(tv) }
 
         // the blank lines added by a tap below the text go when you leave
         func textViewDidEndEditing(_ tv: UITextView) {
@@ -233,15 +259,7 @@ struct NotesTextView: UIViewRepresentable {
             let point = g.location(in: tv)
             let y = point.y
             let used = tv.layoutManager.usedRect(for: tv.textContainer).maxY + tv.textContainerInset.top
-            guard y > used, let font = tv.font else {
-                // in the text: the cursor goes exactly where the tap was, not to the nearest word edge
-                // as a text view puts it. The text view places its cursor in the same moment as this
-                // tap ends (before or after it), so the correction is made both here and when the
-                // selection changes, and the screen never shows the word edge.
-                tapAt = (point, Date())
-                place(tv)
-                return
-            }
+            guard y > used, let font = tv.font else { return }
             let lines = Int(((y - used) / font.lineHeight).rounded(.down))
             guard lines > 0 else { return }
             tv.text += String(repeating: "\n", count: lines)
@@ -251,6 +269,11 @@ struct NotesTextView: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard g === caretTap, let tv = g.view as? UITextView else { return true }
+            return caretTapApplies(tv, g.location(in: tv))
+        }
 
 
     }
@@ -275,17 +298,25 @@ struct NotesScreen: View {
                 HStack(spacing: 10) {
                     Text("Notes").font(.title2.weight(.heavy)).foregroundStyle(c.text)
                     Spacer()
-                    Text(meta(notes)).font(.footnote).foregroundStyle(c.muted)
+                    Text(meta(notes)).font(.footnote).foregroundStyle(app.saveTrouble ? .red : c.muted)
                 }
                 .padding(.horizontal, 18).padding(.top, 14)
+                HStack(spacing: 8) {
+                    tool("Stamp", "clock") { editor.insert(NotesEditor.stamp(), newLine: !(editor.view?.isFirstResponder ?? false), focus: true) }
+                    tool(editor.dictating ? "Stop" : "Dictate", editor.dictating ? "stop.circle.fill" : "mic", on: editor.dictating) {
+                        if editor.dictating { editor.stopDictation() } else { editor.startDictation() }
+                    }
+                    tool("Scan text", "doc.viewfinder") { editor.scan() }
+                    Spacer()
+                }
+                .padding(.horizontal, 18).padding(.top, 10)
+                .disabled(log.closed)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        tool("Stamp", "clock") { editor.insert(NotesEditor.stamp(), newLine: !(editor.view?.isFirstResponder ?? false), focus: true) }
-                        tool(editor.dictating ? "Stop" : "Dictate", editor.dictating ? "stop.circle.fill" : "mic", on: editor.dictating) {
-                            if editor.dictating { editor.stopDictation() } else { editor.startDictation() }
-                        }
-                        tool("Scan text", "doc.viewfinder") { editor.scan() }
-                        Rectangle().fill(c.line).frame(width: 1, height: 24)
+                        Text("Quick entries")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(c.muted)
+                            .padding(.trailing, 2)
                         ForEach(quick, id: \.0) { q in
                             Button {
                                 editor.insert(NotesEditor.stamp() + q.1, newLine: true, focus: !q.2)
@@ -298,9 +329,17 @@ struct NotesScreen: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 10)
+                    .padding(.horizontal, 18).padding(.vertical, 8)
+                }
+                .disabled(log.closed)
+                if log.closed {
+                    Label("Closed — reopen on Close to edit these notes.", systemImage: "lock.fill")
+                        .font(.footnote).foregroundStyle(c.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 18).padding(.bottom, 6)
                 }
                 NotesTextView(text: notes, editor: editor, dark: dark)
+                    .disabled(log.closed)
                     .background(c.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     .overlay(alignment: .topLeading) {
                         if notes.isEmpty {
@@ -328,7 +367,7 @@ struct NotesScreen: View {
     private func meta(_ text: String) -> String {
         let lines = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }.count
         let words = text.split { $0.isWhitespace || $0.isNewline }.count
-        return "\(lines) \(lines == 1 ? "line" : "lines") · \(words) \(words == 1 ? "word" : "words") · saved"
+        return "\(lines) \(lines == 1 ? "line" : "lines") · \(words) \(words == 1 ? "word" : "words") · \(app.saveSummary)"
     }
 
     private func tool(_ title: String, _ icon: String, on: Bool = false, _ run: @escaping () -> Void) -> some View {

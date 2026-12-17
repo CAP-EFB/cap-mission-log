@@ -175,7 +175,7 @@ enum Blank {
     }
     static func state() -> JSON {
         ["version": 2, "savedAt": 0, "activeMissionId": "", "activeId": "",
-         "settings": ["theme": "auto", "keepAwake": false, "gpsLive": true, "opsInterval": 30, "hobbsPrompt": true,
+         "settings": ["theme": "dark", "keepAwake": false, "gpsLive": true, "opsInterval": 30, "hobbsPrompt": true,
                       "recordTrack": true, "chartLayer": "sectional", "termsAccepted": 0, "termsAcceptedAt": 0],
          "missions": [Any](), "logs": [Any]()]
     }
@@ -211,6 +211,22 @@ struct Sortie {
     }
 
     struct Totals { var engine, flight: Int?; var tach, hobbs, hobbsArea, hobbsToFrom: Double? }
+
+    /// Hobbs across repeated In Area / Out of Area pairs, in entry order.
+    private var searchAreaHobbs: Double? {
+        var total = 0.0, open: Double?, paired = false
+        for e in entries {
+            let kind = Util.str(e["kind"])
+            if kind == "in-area", let h = Util.num(e["hobbs"]) { open = h }
+            if kind == "out-of-area", let end = Util.num(e["hobbs"]), let start = open {
+                total += end - start
+                paired = true
+                open = nil
+            }
+        }
+        return paired ? total : nil
+    }
+
     var totals: Totals {
         let engine = Zulu.diff(time("engineStart"), time("shutDown"))
         let flight = Zulu.diff(time("wheelsUp"), time("wheelsDown"))
@@ -218,7 +234,7 @@ struct Sortie {
         let ha = Util.num(hobbs("engineStart")), hb = Util.num(hobbs("shutDown"))
         let hobbs = ha != nil && hb != nil ? hb! - ha! : nil
         let ai = Util.num(self.hobbs("inArea")), ao = Util.num(self.hobbs("outOfArea"))
-        let area = ai != nil && ao != nil ? ao! - ai! : nil
+        let area = searchAreaHobbs ?? (ai != nil && ao != nil ? ao! - ai! : nil)
         return Totals(engine: engine, flight: flight, tach: ta != nil && tb != nil ? tb! - ta! : nil, hobbs: hobbs,
                       hobbsArea: area, hobbsToFrom: hobbs != nil && area != nil ? hobbs! - area! : nil)
     }

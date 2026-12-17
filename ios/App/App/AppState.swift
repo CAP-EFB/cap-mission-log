@@ -10,6 +10,19 @@ final class AppState: ObservableObject {
     @Published var saveStatus = "On this device"
     private var saveWork: DispatchWorkItem?
 
+    /// A save failure is a persistent state, not a colour on a status dot.
+    var saveTrouble: Bool { saveStatus.hasPrefix("Save trouble") }
+    var saveSummary: String {
+        if saveTrouble { return "Not saved" }
+        if saveStatus == "Saving…" { return "Saving…" }
+        if saveStatus.hasPrefix("Saved") { return saveStatus }
+        return "Saved on this iPad"
+    }
+    var lastBackupAt: Double? { Util.num(setting("lastBackupAt")) }
+
+    func retrySave() { save() }
+    func markBackupExported() { setSetting("lastBackupAt", Util.now()) }
+
     // MARK: loading and saving
 
     func load() {
@@ -86,6 +99,9 @@ final class AppState: ObservableObject {
 
     var activeMissionId: String { Util.str(doc["activeMissionId"]) }
     var activeId: String { Util.str(doc["activeId"]) }
+
+    /// Set by the shell so a completed Add flow can offer to open the new sortie.
+    var openSortieInTab: ((String) -> Void)?
 
     func mission(_ id: String) -> JSON? { missions.first { Util.str($0["id"]) == id } }
     var activeMission: JSON? { mission(activeMissionId) }
@@ -252,7 +268,26 @@ final class AppState: ObservableObject {
         save()
     }
 
-    func deleteMission(_ id: String) {
+    struct DeletedMission {
+        let mission: JSON
+        let logs: [JSON]
+        let activeMissionId: String
+        let activeSortieId: String
+    }
+
+    struct DeletedSortie {
+        let log: JSON
+        let wasActive: Bool
+    }
+
+    /// Removes a mission and its sorties, returning everything needed for Undo.
+    @discardableResult
+    func deleteMission(_ id: String) -> DeletedMission? {
+        guard let mission = mission(id) else { return nil }
+        let removed = DeletedMission(mission: mission,
+                                     logs: ((doc["logs"] as? [JSON]) ?? []).filter { Util.str($0["missionId"]) == id },
+                                     activeMissionId: activeMissionId,
+                                     activeSortieId: activeId)
         doc["logs"] = ((doc["logs"] as? [JSON]) ?? []).filter { Util.str($0["missionId"]) != id }
         doc["missions"] = missions.filter { Util.str($0["id"]) != id }
         if activeMissionId == id {
@@ -261,14 +296,41 @@ final class AppState: ObservableObject {
             setActive(mission: Util.str(next?["id"]), sortie: rest.last?.id ?? "")
         }
         save()
+        return removed
     }
 
-    func deleteLog(_ id: String) {
-        guard let log = logs.first(where: { $0.id == id }) else { return }
+    func restore(_ deleted: DeletedMission) {
+        var list = (doc["missions"] as? [JSON]) ?? []
+        let id = Util.str(deleted.mission["id"])
+        if !list.contains(where: { Util.str($0["id"]) == id }) { list.append(deleted.mission) }
+        doc["missions"] = list
+        var logs = (doc["logs"] as? [JSON]) ?? []
+        let known = Set(logs.map { Util.str($0["id"]) })
+        logs.append(contentsOf: deleted.logs.filter { !known.contains(Util.str($0["id"])) })
+        doc["logs"] = logs
+        setActive(mission: deleted.activeMissionId, sortie: deleted.activeSortieId)
+        save()
+    }
+
+    /// Removes one sortie, returning it for Undo.
+    @discardableResult
+    func deleteLog(_ id: String) -> DeletedSortie? {
+        guard let log = logs.first(where: { $0.id == id }) else { return nil }
+        let removed = DeletedSortie(log: log.json, wasActive: activeId == id)
         if CrewSync.shared.isSharing(id) { CrewSync.shared.stop(); Toaster.shared.show("Crew sync stopped") }
         let rest = sorties(of: log.missionId).filter { $0.id != id }
         doc["logs"] = ((doc["logs"] as? [JSON]) ?? []).filter { Util.str($0["id"]) != id }
         if activeId == id { doc["activeId"] = rest.last?.id ?? "" }
+        save()
+        return removed
+    }
+
+    func restore(_ deleted: DeletedSortie) {
+        var list = (doc["logs"] as? [JSON]) ?? []
+        let id = Util.str(deleted.log["id"])
+        if !list.contains(where: { Util.str($0["id"]) == id }) { list.append(deleted.log) }
+        doc["logs"] = list
+        if deleted.wasActive { setActive(mission: Util.str(deleted.log["missionId"]), sortie: id) }
         save()
     }
 
@@ -361,17 +423,17 @@ final class AppState: ObservableObject {
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
-    case missions, brief, fly, notes, sketch, debrief, close
+    case missions, brief, fly, debrief, close, notes, sketch
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .missions: return "Mission"
+        case .missions: return "Missions"
         case .brief: return "Brief"
         case .fly: return "Fly"
         case .notes: return "Notes"
         case .sketch: return "Sketch"
         case .debrief: return "Debrief"
-        case .close: return "Sign-off"
+        case .close: return "Close"
         }
     }
     var icon: String {

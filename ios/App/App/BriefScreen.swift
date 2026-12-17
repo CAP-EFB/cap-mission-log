@@ -191,6 +191,15 @@ struct BriefSection: Identifiable {
     var id: String { key }
 }
 
+/// One field that would make the log incomplete or invalid on paper or in WMIRS.
+struct BriefIssue: Identifiable {
+    let section: String
+    let path: String
+    let label: String
+    let message: String
+    var id: String { section + "|" + path + "|" + message }
+}
+
 enum BriefCatalog {
     static let sortieTypes = ["ADIS Sortie", "Airborne Photography", "CD Evaluation", "CD Training", "Communication Relay",
         "DR Evaluation", "DR Training", "DF ELT", "Impact Assessment", "Relocation", "Airborne Recon", "SAR Evaluation",
@@ -290,10 +299,6 @@ enum BriefCatalog {
                     .text(path: "brief.etd", label: "ETD", placeholder: "HHMM", keyboard: .numberPad, unit: "Z", norm: .time),
                     .text(path: "brief.ete", label: "ETE", placeholder: "1+30", keyboard: .numbersAndPunctuation),
                     .text(path: "sar.tracking", label: "Tracking No.", placeholder: "", caps: .characters)
-                ]),
-                BriefGroup(id: "sortie-actions", rows: [
-                    .button(label: "Copy sortie", icon: "doc.on.doc", action: "dup-sortie"),
-                    .button(label: "Delete sortie", icon: "trash", action: "del-log", destructive: true)
                 ])
             ]),
             BriefSection(key: "crew", title: "Crew", icon: "person.2", groups: crewGroups),
@@ -414,6 +419,48 @@ enum BriefCatalog {
         let summary = filled.prefix(3).map { d.string($0).trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: .newlines).first ?? "" }
         return (filled.count, paths.count, summary.joined(separator: " · "))
     }
+
+    /// Invalid or over-limit fields anywhere in this form. Empty optional fields are
+    /// not errors; completeness is a separate question on Close.
+    static func issues(_ d: SortieDoc, sections: [BriefSection]) -> [BriefIssue] {
+        var out: [BriefIssue] = []
+        for section in sections {
+            for row in section.groups.flatMap(\.rows) {
+                switch row {
+                case let .text(path, label, _, _, _, _, norm, _):
+                    let raw = d.string(path).trimmingCharacters(in: .whitespaces)
+                    guard !raw.isEmpty else { continue }
+                    switch norm {
+                    case .time:
+                        if !Zulu.valid(Zulu.normalize(raw)) {
+                            out.append(BriefIssue(section: section.key, path: path, label: label, message: "\(label) is not a valid UTC time"))
+                        }
+                    case .lat:
+                        if Coord.parse(raw, isLat: true) == nil {
+                            out.append(BriefIssue(section: section.key, path: path, label: label, message: "\(label) is not a valid latitude"))
+                        }
+                    case .lon:
+                        if Coord.parse(raw, isLat: false) == nil {
+                            out.append(BriefIssue(section: section.key, path: path, label: label, message: "\(label) is not a valid longitude"))
+                        }
+                    case .none: break
+                    }
+                case let .area(path, label, limit):
+                    if let limit, d.string(path).count > limit {
+                        out.append(BriefIssue(section: section.key, path: path, label: label,
+                                              message: "\(label) is \(d.string(path).count - limit) characters over the WMIRS limit"))
+                    }
+                case let .timeRow(key, label):
+                    let raw = d.string("times.\(key).time").trimmingCharacters(in: .whitespaces)
+                    if !raw.isEmpty && !Zulu.valid(Zulu.normalize(raw)) {
+                        out.append(BriefIssue(section: section.key, path: "times.\(key).time", label: label, message: "\(label) is not a valid UTC time"))
+                    }
+                default: break
+                }
+            }
+        }
+        return out
+    }
 }
 
 // MARK: - The Brief screen
@@ -425,15 +472,18 @@ final class BriefModel: ObservableObject {
     @Published var hasPlan = false
     @Published var help: [String: (text: String, error: Bool)] = [:]
     @Published var toast: (text: String, action: String?)?
+    /// Closed sorties are read until reopened on Close.
+    @Published var readOnly = false
     var send: ([String: Any]) -> Void = { _ in }
     private var toastWork: DispatchWorkItem?
+    private var advanceWork: DispatchWorkItem?
     private var undo: (() -> Void)?
 
     var title = "Brief"
     var catalog: (SortieDoc, Bool) -> [BriefSection] = BriefCatalog.sections
     var sections: [BriefSection] { catalog(doc, hasPlan) }
-    /// The Debrief marks its sections off explicitly; the Brief keeps its fill rings.
-    @Published var showsDone = false
+    var issues: [BriefIssue] { BriefCatalog.issues(doc, sections: sections) }
+    /// Both Brief and Debrief use section icons and an explicit done check.
     var donePath = "brief.done"
 
     func apply(doc newDoc: [String: Any], dark: Bool, current: String, hasPlan: Bool) {
@@ -446,6 +496,7 @@ final class BriefModel: ObservableObject {
 
     /// An edit: kept here, and handed to the app state to save.
     func set(_ path: String, _ value: Any) {
+        guard !readOnly else { return }
         doc.set(path, value)
         send(["act": "set", "path": path, "value": value])
     }
@@ -476,20 +527,52 @@ final class BriefModel: ObservableObject {
     }
 
     func go(_ key: String) {
+        advanceWork?.cancel()
+        advanceWork = nil
         current = key
         send(["act": "goto", "key": key])
     }
 
     func isDone(_ key: String) -> Bool { doc.bool(donePath + "." + key) }
 
-    /// The checkbox on the Debrief: tick a section and go on, or clear it and stay.
-    func markDone(_ key: String, next: String?) {
+    /// Tick a section and, after a beat to show the check, go on. The step is
+    /// undoable, so a stray tap does not silently skip a section.
+    func markDone(_ key: String, next: String?, autoAdvance: Bool) {
+        advanceWork?.cancel()
+        let section = sections.first { $0.key == key }?.title ?? title
+        let nextTitle = next.flatMap { k in sections.first { $0.key == k }?.title }
         set(donePath + "." + key, true)
-        if let next { go(next) } else { flash("\(title) complete") }
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        UIAccessibility.post(notification: .announcement, argument: "\(section) marked done")
+        let undo = { [weak self] in
+            guard let self else { return }
+            self.advanceWork?.cancel()
+            self.advanceWork = nil
+            self.set(self.donePath + "." + key, false)
+            self.go(key)
+        }
+        guard let next else {
+            flash("\(title) complete", undoLabel: "Undo", undo: undo)
+            return
+        }
+        if autoAdvance {
+            flash("\(section) marked done · Next: \(nextTitle ?? "next section")", undoLabel: "Undo", undo: undo)
+            let work = DispatchWorkItem { [weak self] in
+                self?.advanceWork = nil
+                self?.go(next)
+            }
+            advanceWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7, execute: work)
+        } else {
+            flash("\(section) marked done", undoLabel: "Undo", undo: undo)
+        }
     }
 
     func clearDone(_ key: String) {
+        advanceWork?.cancel()
+        advanceWork = nil
         set(donePath + "." + key, false)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
     /// Actions done here (lists, copying entry to exit); the rest go to the shell.
@@ -518,8 +601,14 @@ final class BriefModel: ObservableObject {
         case "del-navaid":
             var list = doc.list("navAids")
             guard let i = Int(arg), i < list.count else { return }
-            list.remove(at: i)
+            let removed = list.remove(at: i)
             set("navAids", list)
+            flash("Nav aid removed", undoLabel: "Undo") { [weak self] in
+                guard let self else { return }
+                var now = self.doc.list("navAids")
+                now.insert(removed, at: min(i, now.count))
+                self.set("navAids", now)
+            }
         case "copy-entry":
             set("exit.lat", doc.string("entry.lat"))
             set("exit.lon", doc.string("entry.lon"))
@@ -550,9 +639,12 @@ final class BriefModel: ObservableObject {
 struct BriefScreen: View {
     @ObservedObject var model: BriefModel
     @FocusState private var focus: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var lastFocus: String?
+    @State private var wipe: CGFloat = 0
+    @State private var writingCheck = false
     @State private var norms: [String: BriefRow.Norm] = [:]
-    @State private var confirmDelete = false
     private var c: MissionsPalette { .of(model.dark) }
 
     var body: some View {
@@ -578,17 +670,13 @@ struct BriefScreen: View {
             if let prev = lastFocus, prev != now, let norm = norms[prev] { model.commit(prev, norm) }
             lastFocus = now
         }
-        .confirmationDialog("Delete this sortie?", isPresented: $confirmDelete, titleVisibility: .visible) {
-            Button("Delete sortie", role: .destructive) { model.send(["act": "action", "name": "del-log", "arg": "confirmed"]) }
-        } message: {
-            Text("Its checkpoints, times, observations, notes, sketches and debrief are deleted too. This cannot be undone.")
-        }
     }
 
     // MARK: sidebar
 
     private func sidebar(_ sections: [BriefSection]) -> some View {
         let fills = sections.map { BriefCatalog.fill($0, model.doc) }
+        let issues = model.issues
         let counted = fills.filter { $0.total > 0 }
         let filled = counted.reduce(0) { $0 + $1.filled }
         let total = counted.reduce(0) { $0 + $1.total }
@@ -598,10 +686,15 @@ struct BriefScreen: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(model.title).font(.title2.weight(.heavy)).foregroundStyle(c.text)
                     Spacer()
-                    Text("\(started) of \(counted.count) started").font(.footnote.weight(.semibold)).foregroundStyle(c.muted)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text("\(started) of \(counted.count) started").font(.footnote.weight(.semibold)).foregroundStyle(c.muted)
+                        if !issues.isEmpty {
+                            Text("\(issues.count) to review").font(.caption.weight(.bold)).foregroundStyle(.red)
+                        }
+                    }
                 }
                 ProgressView(value: total > 0 ? Double(filled) / Double(total) : 0)
-                    .tint(c.blue)
+                    .tint(issues.isEmpty ? c.blue : .red)
             }
             .padding(16)
             Divider()
@@ -609,9 +702,10 @@ struct BriefScreen: View {
                 VStack(spacing: 2) {
                     ForEach(Array(sections.enumerated()), id: \.element.key) { i, s in
                         let f = fills[i]
+                        let issueCount = issues.filter { $0.section == s.key }.count
                         Button { focus = nil; model.go(s.key) } label: {
                             HStack(spacing: 12) {
-                                if model.showsDone { sectionIcon(s) } else { ring(f.filled, f.total) }
+                                sectionIcon(s)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(s.title).font(.body.weight(.semibold))
                                         .foregroundStyle(s.key == model.current ? c.blue : c.text)
@@ -619,8 +713,16 @@ struct BriefScreen: View {
                                         .font(.caption).foregroundStyle(c.muted).lineLimit(1)
                                 }
                                 Spacer(minLength: 0)
-                                if model.showsDone && model.isDone(s.key) { doneCheck }
+                                if issueCount > 0 {
+                                    Image(systemName: "exclamationmark.circle.fill")
+                                        .foregroundStyle(.red)
+                                        .accessibilityLabel("\(issueCount) fields to review")
+                                }
+                                if model.isDone(s.key) {
+                                    doneCheck.transition(.scale(scale: 0.6).combined(with: .opacity))
+                                }
                             }
+                            .animation(.spring(response: 0.32, dampingFraction: 0.72), value: model.isDone(s.key))
                             .padding(.horizontal, 10).padding(.vertical, 9)
                             .background(RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(s.key == model.current ? c.blueSoft : .clear))
@@ -640,23 +742,6 @@ struct BriefScreen: View {
         s.key == "navaids" ? "\(model.doc.list("navAids").count) nav aid(s)" : ""
     }
 
-    private func ring(_ filled: Int, _ total: Int) -> some View {
-        ZStack {
-            if total > 0 && filled >= total {
-                Circle().fill(c.green)
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .heavy)).foregroundStyle(.white)
-            } else {
-                Circle().stroke(c.line, lineWidth: 3)
-                if total > 0 && filled > 0 {
-                    Circle().trim(from: 0, to: CGFloat(filled) / CGFloat(total))
-                        .stroke(c.blue, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                        .rotationEffect(.degrees(-90))
-                }
-            }
-        }
-        .frame(width: 24, height: 24)
-    }
-
     /// The section's own symbol; the done check sits at the row's trailing edge.
     private func sectionIcon(_ s: BriefSection) -> some View {
         let current = s.key == model.current
@@ -667,7 +752,7 @@ struct BriefScreen: View {
             .background(current ? c.blueSoft : Color.clear, in: Circle())
     }
 
-    /// A green tick at the end of a debrief section that has been marked done.
+    /// A green tick at the end of a section that has been marked done.
     private var doneCheck: some View {
         ZStack {
             Circle().fill(c.green)
@@ -681,13 +766,46 @@ struct BriefScreen: View {
     private func detail(_ sections: [BriefSection]) -> some View {
         let i = sections.firstIndex { $0.key == model.current } ?? 0
         let s = sections[i]
-        let prev = i > 0 ? sections[i - 1] : nil
         let next = i + 1 < sections.count ? sections[i + 1] : nil
+        let issues = model.issues
         return VStack(spacing: 0) {
             Form {
+                if model.readOnly {
+                    Section {
+                        Label("Closed — reopen on Close to edit this sortie.", systemImage: "lock.fill")
+                            .foregroundStyle(c.muted)
+                    }
+                    .listRowBackground(c.card)
+                }
+                if !issues.isEmpty {
+                    Section {
+                        ForEach(issues.prefix(4)) { issue in
+                            Button { focus = nil; model.go(issue.section) } label: {
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.red)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(issue.message).foregroundStyle(c.text)
+                                        Text(sections.first { $0.key == issue.section }?.title ?? issue.section)
+                                            .font(.caption).foregroundStyle(c.muted)
+                                    }
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(c.muted)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        if issues.count > 4 {
+                            Text("\(issues.count - 4) more to review")
+                                .font(.caption).foregroundStyle(c.muted)
+                        }
+                    } header: { Text("Needs review") }
+                    .listRowBackground(c.card)
+                }
                 ForEach(s.groups) { g in
                     Section {
-                        ForEach(Array(g.rows.enumerated()), id: \.offset) { _, r in row(r) }
+                        ForEach(Array(g.rows.enumerated()), id: \.offset) { _, r in
+                            row(r).disabled(model.readOnly)
+                        }
                     } header: {
                         if let t = g.title { Text(t) }
                     } footer: {
@@ -695,28 +813,7 @@ struct BriefScreen: View {
                     }
                     .listRowBackground(c.card)
                 }
-                if !model.showsDone {
-                    Section {
-                        HStack(spacing: 12) {
-                            if let p = prev {
-                                Button { focus = nil; model.go(p.key) } label: { Label(p.title, systemImage: "chevron.left").lineLimit(1) }
-                                    .glassButton()
-                            }
-                            Spacer(minLength: 0)
-                            if let n = next {
-                                Button { focus = nil; model.go(n.key) } label: {
-                                    HStack(spacing: 6) { Text("Next: " + n.title).lineLimit(1); Image(systemName: "chevron.right") }
-                                }
-                                .glassButton(prominent: true)
-                            }
-                        }
-                        .font(.body.weight(.semibold))
-                        .controlSize(.large)
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets())
                 }
-            }
             .scrollContentBackground(.hidden)
             .scrollDismissesKeyboard(.interactively)
             .clearOfTabBar()
@@ -724,8 +821,8 @@ struct BriefScreen: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .bottomTrailing) {
-            if model.showsDone {
-                markDoneFAB(s, next: next)
+            if !model.readOnly {
+                markDoneFAB(s, next: next, manualAdvance: reduceMotion || voiceOver, wipe: $wipe, writingCheck: $writingCheck)
                     .padding(.trailing, 20)
                     .padding(.bottom, 24)
                     .aboveTabBar()
@@ -733,28 +830,101 @@ struct BriefScreen: View {
         }
     }
 
-    /// The Debrief's floating action: a clear glass circle holding the section's
-    /// checkbox. Ticking it moves on; clearing a finished section stays there.
-    private func markDoneFAB(_ s: BriefSection, next: BriefSection?) -> some View {
+    /// The form's floating action: an icon-only checkbox. Ticking it starts a green
+    /// countdown wipe and moves on; clearing a finished section stays there.
+    private func markDoneFAB(_ s: BriefSection, next: BriefSection?, manualAdvance: Bool,
+                           wipe: Binding<CGFloat>, writingCheck: Binding<Bool>) -> some View {
         let done = model.isDone(s.key)
-        return Button {
-            focus = nil
-            if done { model.clearDone(s.key) } else { model.markDone(s.key, next: next?.key) }
-        } label: {
-            Image(systemName: done ? "checkmark.square.fill" : "square")
-                .font(.system(size: 24, weight: .semibold))
-                .foregroundStyle(done ? c.green : .white)
-                .frame(width: 56, height: 56)
-                .glass(in: Circle(), interactive: true)
-                .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        return Group {
+            if done && manualAdvance {
+                HStack(spacing: 10) {
+                    Button {
+                        wipe.wrappedValue = 0
+                        writingCheck.wrappedValue = false
+                        model.clearDone(s.key)
+                    } label: { markLabel(done: true, wipe: 0, writing: false, manualDone: true, checkDuration: 0.45) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Section done. Tap to unmark.")
+                    if let next {
+                        Button { model.go(next.key) } label: { nextLabel(next) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Next section: \(next.title)")
+                    }
+                }
+            } else {
+                Button {
+                    focus = nil
+                    if done {
+                        wipe.wrappedValue = 0
+                        writingCheck.wrappedValue = false
+                        model.clearDone(s.key)
+                    } else {
+                        // The green wipe and the handwritten check share the countdown.
+                        if manualAdvance {
+                            writingCheck.wrappedValue = false
+                        } else {
+                            writingCheck.wrappedValue = true
+                            wipe.wrappedValue = 0
+                            if next == nil {
+                                withAnimation(.easeOut(duration: 0.45)) { wipe.wrappedValue = 1 }
+                            } else {
+                                withAnimation(.linear(duration: 0.7)) { wipe.wrappedValue = 1 }
+                            }
+                        }
+                        model.markDone(s.key, next: next?.key, autoAdvance: !manualAdvance)
+                    }
+                } label: {
+                    markLabel(done: done, wipe: wipe.wrappedValue, writing: writingCheck.wrappedValue,
+                              manualDone: false, checkDuration: next == nil ? 0.45 : 0.7)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(done ? "Unmark Done" : (next == nil ? "Mark Done and Finish" : "Mark Done and Next"))
+                .accessibilityHint(done ? "Clears this section's done mark" : "Marks this section done" + (manualAdvance ? "" : " and goes to the next"))
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(done ? "Unmark Done" : "Mark Done")
+        .onChange(of: s.key) { _ in
+            wipe.wrappedValue = 0
+            writingCheck.wrappedValue = false
+        }
+    }
+
+    private func markLabel(done: Bool, wipe: CGFloat, writing: Bool, manualDone: Bool, checkDuration: Double) -> some View {
+        let ink = manualDone ? c.green : Color.white
+        return ZStack {
+            Circle()
+                .fill(c.green.opacity(0.82))
+                .scaleEffect(x: max(0, min(1, wipe)), y: 1, anchor: .leading)
+            Image(systemName: "square")
+                .font(.system(size: 28, weight: .semibold))
+                .foregroundStyle(ink)
+            if done {
+                DrawnCheck(ink: ink, animate: writing, duration: checkDuration)
+            }
+        }
+        .frame(width: 56, height: 56)
+        .glass(in: Circle(), interactive: true)
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+    }
+
+    private func nextLabel(_ next: BriefSection) -> some View {
+        HStack(spacing: 6) {
+            Text("Next: " + next.title).lineLimit(1)
+            Image(systemName: "chevron.right").font(.caption.weight(.bold))
+        }
+        .font(.headline)
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18)
+        .frame(maxWidth: 260)
+        .frame(height: 56)
+        .glass(in: Capsule(), interactive: true)
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
     @ViewBuilder private func row(_ r: BriefRow) -> some View {
         switch r {
         case let .text(path, label, placeholder, caps, keyboard, unit, norm, _):
+            let raw = model.doc.string(path)
+            let timeInvalid = norm == .time && !raw.isEmpty && !Zulu.valid(Zulu.normalize(raw))
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
                     Text(label).foregroundStyle(c.text)
@@ -764,12 +934,17 @@ struct BriefScreen: View {
                         .textInputAutocapitalization(caps)
                         .autocorrectionDisabled()   // names, codes, numbers: never autocorrected
                         .keyboardType(keyboard)
-                        .foregroundStyle(c.blue)
+                        .foregroundStyle(timeInvalid && (focus != path || raw.count >= 4) ? .red : c.blue)
                         .monospacedDigit()
                         .focused($focus, equals: path)
                         .onSubmit { if norm != .none { model.commit(path, norm) } }
                         .onAppear { if norm != .none { norms[path] = norm } }
                     if let unit { Text(unit).foregroundStyle(c.muted) }
+                }
+                if norm == .time, timeInvalid, focus != path || raw.count >= 4 {
+                    Text("Enter a valid UTC time (HHMM)")
+                        .font(.caption).foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 if norm == .lat || norm == .lon, focus == path || model.help[path] != nil {
                     let h = model.help[path] ?? Coord.help(model.doc.string(path), isLat: norm == .lat)
@@ -786,7 +961,8 @@ struct BriefScreen: View {
                     .focused($focus, equals: path)
                 if let limit {
                     let n = model.doc.string(path).count
-                    Text("\(n) / \(limit)").font(.caption2.monospacedDigit())
+                    Text(n > limit ? "\(n - limit) over · \(n) / \(limit)" : "\(n) / \(limit)")
+                        .font(.caption2.monospacedDigit())
                         .foregroundStyle(n > limit ? .red : c.muted)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
@@ -849,21 +1025,29 @@ struct BriefScreen: View {
         case let .button(label, icon, action, arg, destructive):
             Button(role: destructive ? .destructive : nil) {
                 focus = nil
-                if action == "del-log" { confirmDelete = true } else { model.action(action, arg) }
+                model.action(action, arg)
             } label: { Label(label, systemImage: icon) }
         case let .timeRow(key, label):
             let tPath = "times.\(key).time", hPath = "times.\(key).hobbs"
-            HStack(spacing: 12) {
-                Text(label).foregroundStyle(c.text).frame(maxWidth: .infinity, alignment: .leading)
-                TextField("HHMM", text: model.text(tPath))
-                    .keyboardType(.numberPad).monospacedDigit().multilineTextAlignment(.trailing)
-                    .foregroundStyle(c.blue).frame(width: 64)
-                    .focused($focus, equals: tPath)
-                    .onAppear { norms[tPath] = .time }
-                Text("Z").foregroundStyle(c.muted)
-                Button("Now") { focus = nil; model.set(tPath, Zulu.now()) }
-                    .glassButton().controlSize(.small)
-                MeterField(label: label + " Hobbs", value: model.doc.string(hPath), suggestion: "", compact: true) { focus = nil; model.set(hPath, $0) }
+            let t = model.doc.string(tPath)
+            let invalid = !t.isEmpty && !Zulu.valid(Zulu.normalize(t))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    Text(label).foregroundStyle(c.text).frame(maxWidth: .infinity, alignment: .leading)
+                    TextField("HHMM", text: model.text(tPath))
+                        .keyboardType(.numberPad).monospacedDigit().multilineTextAlignment(.trailing)
+                        .foregroundStyle(invalid && focus != tPath ? .red : c.blue).frame(width: 64)
+                        .focused($focus, equals: tPath)
+                        .onAppear { norms[tPath] = .time }
+                    Text("Z").foregroundStyle(c.muted)
+                    Button("Now") { focus = nil; model.set(tPath, Zulu.now()) }
+                        .glassButton().controlSize(.small)
+                    MeterField(label: label + " Hobbs", value: model.doc.string(hPath), suggestion: "", compact: true) { focus = nil; model.set(hPath, $0) }
+                }
+                if invalid && focus != tPath {
+                    Text("Enter a valid UTC time (HHMM)").font(.caption).foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
             }
         case let .meter(path, label, suggestion):
             HStack {
@@ -914,5 +1098,47 @@ struct BriefScreen: View {
             .padding(.bottom, 22)
             .transition(.move(edge: .bottom).combined(with: .opacity))
         }
+    }
+}
+
+/// Draws its check once, from the first stroke to the last, when it appears.
+/// A section that was already done shows the completed check without replaying it.
+private struct DrawnCheck: View {
+    let ink: Color
+    let animate: Bool
+    let duration: Double
+    @State private var drawn: CGFloat = 0
+
+    var body: some View {
+        WrittenCheck()
+            .trim(from: 0, to: drawn)
+            .stroke(ink, style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
+            .frame(width: 24, height: 18)
+            .offset(x: 1, y: 1)
+            .onAppear {
+                guard animate else { drawn = 1; return }
+                drawn = 0
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: duration)) { drawn = 1 }
+                }
+            }
+            .onChange(of: animate) { animate in
+                guard animate else { drawn = 1; return }
+                drawn = 0
+                DispatchQueue.main.async {
+                    withAnimation(.easeOut(duration: duration)) { drawn = 1 }
+                }
+            }
+    }
+}
+
+/// A checkmark written in one stroke: down to the left foot, then up to the right.
+private struct WrittenCheck: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX + rect.width * 0.04, y: rect.midY - rect.height * 0.08))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.38, y: rect.maxY - rect.height * 0.10))
+        path.addLine(to: CGPoint(x: rect.maxX - rect.width * 0.02, y: rect.minY + rect.height * 0.06))
+        return path
     }
 }

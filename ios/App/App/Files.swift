@@ -6,11 +6,12 @@ import SwiftUI
 
 enum Share {
     /// A file to the share sheet (AirDrop, Mail, Messages, Save to Files, Print).
-    static func file(_ name: String, _ data: Data) {
+    static func file(_ name: String, _ data: Data, completion: ((Bool) -> Void)? = nil) {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
         try? data.write(to: url, options: .atomic)
         guard let top = Present.top else { return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, completed, _, _ in completion?(completed) }
         sheet.popoverPresentationController?.sourceView = top.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.maxX - 80, y: 60, width: 1, height: 1)
         top.present(sheet, animated: true)
@@ -121,7 +122,9 @@ enum Backup {
     static func export() {
         let app = AppState.shared
         let name = app.activeSortie == nil ? "mission-log_backup_" + Share.name("json").suffix(13) : Share.name("json")
-        Share.file(String(name), payload(missions: app.missions, logs: app.logs.map(\.json), settings: app.settings))
+        Share.file(String(name), payload(missions: app.missions, logs: app.logs.map(\.json), settings: app.settings)) { completed in
+            if completed { app.markBackupExported() }
+        }
         Toaster.shared.show("Backup ready")
     }
 
@@ -242,6 +245,7 @@ extension AppState {
         var s = d["settings"] as! JSON
         s["termsAccepted"] = setting("termsAccepted") ?? 0
         s["termsAcceptedAt"] = setting("termsAcceptedAt") ?? 0
+        s["lastBackupAt"] = setting("lastBackupAt") ?? 0
         d["settings"] = s
         replaceDoc(d)
     }

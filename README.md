@@ -8,24 +8,26 @@ address now carries a short page about the app and the privacy policy (`site/`).
 ## What it does
 
 It follows WMIRS: a **mission** (Mission No., Name and Symbol, e.g. 27-T-3852 / A31) holds **air
-sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie from brief to signature:
-**Brief → Fly → Notes → Debrief → Close**.
+sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then the sortie's phases **Brief → Fly →
+Debrief → Close**, with **Notes** and **Sketch** as tools at the end.
 
 - **Missions** — the first tab, a native iPadOS list. At the top, a card for the current sortie (its
   mission underneath). Its button says where the sortie stands and opens that tab: Brief until a brief is
   entered, Fly until the flight log has entries, Debrief until the debrief has entries, then Close. Below, Open and Closed missions, newest first. Tapping a mission
-  only opens it to its air sorties; tapping a sortie, or adding one, makes it current. Swipe a sortie for
+  only expands it to its air sorties; adding a sortie makes it current. Swipe a sortie for
   Copy and Delete; long-press a mission for Mission details, Add sortie and Close/Reopen. A sortie row
   shows Flying, Signed or Closed. The sortie name in the header opens a native popover to pick the mission's current sortie; it stays on the same tab. The +
-  button adds a mission from WMIRS (number required; symbol, name and date optional). Mission
-  details can close a mission once it is closed in WMIRS.
+  button adds a mission from WMIRS (number required; symbol, name and date optional), then offers to add its first sortie.
+  Mission details can close a mission once it is closed in WMIRS. Tapping a sortie opens its current stage; its actions
+  menu can instead make it current without leaving Missions. Deleting a mission, sortie or log entry offers Undo.
 - **Adding a sortie** — the WMIRS Air Sortie Add/Edit fields: Sortie No. (the next one is suggested),
   Sortie Type (the WMIRS list), Tail No., Call Sign, Dep. and Dest. Airport (the next sortie starts from the last one's destination). A mission's next sortie
   copies the crew, frequencies, nav aids and search area from its last one. Brief…Close open once a
   sortie is open.
-- **Brief** — native (BriefScreen.swift), laid out like Settings: its sections down the left (Sortie, Crew, Brief, Aircraft and the rest), each with a ring for how much is filled
-  in and a line of what is there, under a progress bar; the picked section's fields on the right, with
-  Previous and Next. Everything on the CAPF 104 briefing pages: the sortie's WMIRS fields (Sortie Objective, Area
+- **Brief** — native (BriefScreen.swift), the same section-and-done pattern as Debrief: its sections down the left
+  (Sortie, Crew, Brief, Aircraft and the rest), each with an icon, a done check and a line of what is there, under a
+  progress bar; the picked section's fields on the right and an icon-only Mark done button whose green
+  wipe counts down while the checkmark draws itself before moving to the next. Everything on the CAPF 104 briefing pages: the sortie's WMIRS fields (Sortie Objective, Area
   of Operations, ETD/ETE), crew (MP, MO, MS, AP, RO, PAX) with each seat's CAPF 104 qualification boxes and
   the crew contact, the aircraft (type, TAS, colour, owner, fuel, home base, equipment), Sortie Objectives,
   Deliverables, Actions To Be Taken and Route Of Flight, altitude and airspeed with their restrictions,
@@ -36,23 +38,25 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   radio checks) and nav aids.
 - **Adding and copying** — in the iPad app, Add mission and Add sortie are native form sheets in the app's
   colours (a centred card the keyboard does not push around). Copy (a sortie's swipe or long-press on
-  Missions, and on Brief) adds a copy straight away, with the next number, without a
+  Missions) adds a copy straight away, with the next number, without a
   form and without leaving the page: the whole brief, crew, aircraft, frequencies, nav aids and search
   area; checkpoints, times, observations, notes, sketches, the track and the debrief start empty. The open
   sortie is tagged Current in every sortie list.
 - **Fly** — a moving map (Sectional, Topo or Terrain) between the header and the tab bar, following the
   aircraft, with the track, checkpoints, ForeFlight plan and search area on it. Over the map on dark glass:
-  the position (grid, cell, accuracy) and OPS status top left; the checkpoint buttons and + Observation down the right (stamped
-  ones green with their time, the next one outlined), which stamp UTC time and GPS position and open a Hobbs keypad
-  beside the button, as a popover pointing at it (with tach at Engine Start and Shut Down); zoom and centre; OPS check and Log bottom left. Log
-  slides up the timeline of entries and observations (up to six photos each) and the OPS checks with their
-  next-due reminder. Tapping the header's position opens Fly centred on the aircraft.
+  the position (grid, cell, accuracy) and OPS status top left; a next-flight-action card plus grouped Flight and Search
+  checkpoints down the right. Completed flight phases collapse away. Search events can repeat, and a checkpoint can be
+  marked Not used. Logging stamps UTC time and position, reports whether the position is live GPS, carried forward or
+  pending, and opens a Hobbs keypad (with tach at Engine Start and Shut Down). Zoom and centre; OPS check, a flag-issue
+  button and Log are bottom left. Observations stay drafts until they have text or a photo. Log slides up one
+  chronological timeline of entries, observations (up to six photos each) and OPS checks; tapping an OPS row edits it.
+  Tapping the header's position opens Fly centred on the aircraft.
 - **Notes** — a lined page filling the screen (shrinking above the keyboard), with tools for the air:
   **Stamp** puts the UTC time, CAP grid and position at the cursor; quick entries (Ops normal, Radio check,
   Contact, Freq change, Weather, Turbulence, Sighting) add a stamped line in one tap; **Dictate** turns
   speech into text (in the iPad app with Apple's speech recognition, on the iPad where it can; in a
   browser where it offers speech); **Scan text** (iPad app) reads a printed briefing or NOTAM with the
-  document camera and adds the text. A line and word count shows what is there.
+  document camera and adds the text. A line and word count and the real save state show what is there.
 - **Sketch** — a sketch pad filling everything between the header and the tab bar, with its tools
   (backgrounds, Undo/Redo, Clear, pages) in a row of the header. Each page is a canvas you pan and zoom,
   anchored to a piece of the map around the search area (Web Mercator pixels at zoom 12, about 330 km
@@ -89,8 +93,9 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
   attachments and documentation, and the debriefing officer. The CAPF 104a actual column and search
   effectiveness follow.
 - **Close** — sign the sortie off (printed name, CAPID, UTC date/time and a signature), then Close sortie.
-  A closed sortie shows Closed on Missions and can be reopened. Closing a mission's last open sortie
-  offers to close the mission. Share signed log (PDF) is here too, and **CAPF 104 (PDF)**: the CAP's own
+  Closing checks required sign-off fields and invalid or over-limit Brief/Debrief fields first. A closed
+  sortie is read-only until reopened from this page. Closing a mission's last open sortie offers to close
+  the mission and export a backup. Share signed log (PDF) is here too, and **CAPF 104 (PDF)**: the CAP's own
   fillable form (`vendor/capf104.pdf`) with every field filled in from Missions, Brief, Notes and Debrief by
   pdf-lib, the layout unchanged and the fields still editable. The bundled blank form is the Dec 21
   edition with its owner-password encryption removed (it opens without a password and permits form
@@ -120,14 +125,17 @@ sorties** (Sortie No., e.g. A0009). The tabs are **Missions**, then one sortie f
 Logs from the retired web version stay in its home-screen web app. Move them with **Menu → Export
 backup** there and **Menu → Import backup** in the app.
 
+The app starts in **Dark**. Menu → Settings → Appearance can switch it to Light, or Auto to follow the
+iPad’s appearance.
+
 ## Data and backups
 
 Logs are stored in IndexedDB, with a localStorage mirror as a fallback. There is no account and
 no server; nothing is uploaded. Autosave runs about half a second after each change.
 
 Deleting the app deletes its logs. Export a JSON backup after each
-mission from **Menu → Export backup**, and save the PDF to Files. The JSON backup can be
-re-imported on the same or another iPad. Photos are compressed to at most 1600 px and are
+mission from **Menu → Export backup**, and save the PDF to Files. Settings shows when the last backup
+was exported. The JSON backup can be re-imported on the same or another iPad. Photos are compressed to at most 1600 px and are
 included in both the backup and the PDF.
 
 ## Printing

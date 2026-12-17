@@ -225,7 +225,8 @@ struct SketchScreen: View {
             let p = model.page(log)
             // the controls are UIKit buttons inside the canvas's own view: SwiftUI buttons laid
             // over the PencilKit canvas receive the touch on the iPad but never fire
-            SketchHost(log: log, page: p.page, model: model, controls: SketchControls(
+            SketchHost(log: log, page: p.page, model: model, readOnly: log.closed, controls: SketchControls(
+                readOnly: log.closed,
                 background: Util.str(p.page["bg"]),
                 layers: Dictionary(uniqueKeysWithValues: Sketches.layers.map { ($0.key, Sketches.layerOn(p.page, $0.key)) }),
                 setLayer: { key, on in
@@ -245,6 +246,15 @@ struct SketchScreen: View {
                 Button(p.count > 1 ? "Delete page" : "Clear page", role: .destructive) { deletePage(log, p) }
             }
             .onDisappear { SketchPad.shared.hide() }
+            .overlay(alignment: .bottom) {
+                if log.closed {
+                    Label("Closed · reopen on Close to draw", systemImage: "lock.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .glass(in: Capsule())
+                        .padding(.bottom, 92)
+                }
+            }
         }
     }
 
@@ -333,6 +343,7 @@ struct SketchHost: UIViewRepresentable {
     let log: Sortie
     let page: JSON
     let model: SketchModel
+    let readOnly: Bool
     let controls: SketchControls
 
     func makeUIView(context: Context) -> SketchHostView {
@@ -364,6 +375,7 @@ struct SketchHost: UIViewRepresentable {
         // a late update for a page that has since left the screen must not bring the canvas
         // (and Apple's tool palette with it) back over another tab
         guard box.window != nil, box.bounds.width > 10, box.bounds.height > 10 else { return }
+        SketchPad.shared.setReadOnly(readOnly)
         let logId = log.id
         let pageId = Util.str(page["id"])
         let bg = Util.str(page["bg"])
@@ -534,6 +546,7 @@ final class SketchMapDelegate: NSObject, MKMapViewDelegate {
 
 /// What the sketch controls show and do.
 struct SketchControls {
+    let readOnly: Bool
     let background: String
     let layers: [String: Bool]
     let setLayer: (String, Bool) -> Void
@@ -633,7 +646,12 @@ final class SketchControlBar: UIView, UIPopoverPresentationControllerDelegate {
         controls = c
         background.setImage(UIImage(named: Sketches.thumbnail(c.background)), for: .normal)
         background.accessibilityValue = Sketches.backgrounds.first { $0.0 == c.background }?.1
+        background.isEnabled = !c.readOnly
         pageLabel.text = "\(c.index + 1) / \(c.count)"
+        let editButtons = Set(["Undo", "Redo", "Clear page", "Add page", "Delete page"])
+        for button in buttons where editButtons.contains(button.accessibilityLabel ?? "") {
+            button.isEnabled = !c.readOnly
+        }
         buttons.first { $0.accessibilityLabel == "Previous page" }?.isEnabled = c.index > 0
         buttons.first { $0.accessibilityLabel == "Next page" }?.isEnabled = c.index < c.count - 1
         setNeedsLayout()
